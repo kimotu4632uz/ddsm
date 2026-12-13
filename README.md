@@ -21,6 +21,7 @@ This library provides tools for modeling and analyzing dynamical systems using d
 - [Usage](#usage)
   - [Supported Estimators](#supported-estimators)
     - [EDMD](#edmd)
+    - [OnlineEDMD / SVDOnlineEDMD](#onlineedmd--svdonlineedmd)
     - [gEDMD](#gedmd)
     - [SINDy](#sindy)
   - [Utilities](#utilities)
@@ -50,6 +51,7 @@ python -m pip install git+https://github.com/fumito100111/ddsm.git@v0.1.2
 ### Supported Estimators
 
 - [EDMD](#edmd)
+- [OnlineEDMD / SVDOnlineEDMD](#onlineedmd--svdonlineedmd)
 - [gEDMD](#gedmd)
 - [SINDy](#sindy)
 
@@ -79,6 +81,36 @@ estimator.fit(x, y)
 K = estimator.right_K
 L = estimator.left_L(dt=dt)
 ```
+
+#### OnlineEDMD / SVDOnlineEDMD
+
+Both estimators update the operator for each new snapshot pair, with exponential forgetting of old data.
+`OnlineEDMD` uses recursive least squares, and `SVDOnlineEDMD` uses the incremental SVD.
+
+```python
+import numpy as np
+from ddsm.dicts.monomials import MonomialsDict
+from ddsm.estimators import OnlineEDMD
+
+x = np.random.rand(100, 2)  # Sample data at time t
+y = np.sin(x)               # Sample target data at time t + dt
+
+estimator = OnlineEDMD(
+    psix_cls=MonomialsDict,
+    psix_kwargs={"degree": 2},
+    psiy_cls=MonomialsDict,
+    psiy_kwargs={"degree": 2},
+    rho=0.99
+)
+estimator.fit(x[:20], y[:20])          # Initialize with the first data
+estimator.partial_fit(x[20:], y[20:])  # Update with new data
+
+K = estimator.right_K
+```
+
+> [!NOTE]
+> `rho` follows the definition of each original paper.
+> `SVDOnlineEDMD(rho=r)` and `OnlineEDMD(rho=r**2)` apply the same weights to the data.
 
 #### gEDMD
 
@@ -175,6 +207,10 @@ print(eq.diff)
 2. Brunton, S. L., Proctor, J. L., & Kutz, J. N. (2016). Discovering governing equations from data by sparse identification of nonlinear dynamical systems. *Proceedings of the National Academy of Sciences (PNAS)*.
 
 3. Klus, S., Nüske, F., Peitz, S., Niemann, J. H., Clementi, C., & Schütte, C. (2020). Data-driven approximation of the Koopman generator: Model reduction, system identification, and control. *Physica D: Nonlinear Phenomena*, 406, 132416.
+
+4. Zhang, H., Rowley, C. W., Deem, E. A., & Cattafesta, L. N. (2019). Online Dynamic Mode Decomposition for Time-Varying Systems. *SIAM Journal on Applied Dynamical Systems*, 18(3), 1586-1609.
+
+5. Alfatlawi, M., & Srivastava, V. (2020). An Incremental Approach to Online Dynamic Mode Decomposition for Time-Varying Systems with Applications to EEG Data Modeling. *arXiv preprint arXiv:1908.01047*.
 
 ## Open Source Software
 
