@@ -7,8 +7,6 @@ import numpy as np
 import numpy.typing as npt
 from scipy import linalg
 
-from ._common import is_close_float
-
 SVDTruncationCriterion = Literal[
     "none", "relative", "absolute", "cumulative", "energy", "numerical_rank"
 ]
@@ -141,9 +139,8 @@ def trunc_svd(
     ValueError
         入力が 2 次元でない、空行列である、または基準、閾値、``max_rank`` が
         不正な場合。
-        ``"relative"`` で最大特異値が 0 に近い、``"absolute"`` ですべての
-        特異値が閾値以下、または ``"numerical_rank"`` ですべての特異値が
-        0 の場合。
+        ``"relative"`` の正の閾値か ``"numerical_rank"`` で、すべての特異値が
+        0 の場合。``"absolute"`` ですべての特異値が閾値以下の場合。
     """
     array = np.asarray(matrix)
     if array.ndim != 2:
@@ -246,8 +243,7 @@ def _relative_truncation_rank(
     Raises
     ------
     ValueError
-        特異値が空、または ``threshold`` が正で最大特異値が
-        0 に近い場合。
+        特異値が空、または ``threshold`` が正で特異値がすべて 0 の場合。
     """
     if singular_values.size == 0:
         raise ValueError("singular_values must be non-empty.")
@@ -255,12 +251,11 @@ def _relative_truncation_rank(
         return singular_values.size
 
     sigma0 = float(singular_values[0])
-    if threshold == 0.0 and sigma0 == 0.0:
-        return 1
-    if threshold > 0.0 and is_close_float(sigma0, 0.0):
+    if sigma0 == 0.0:
+        if threshold == 0.0:
+            return 1
         raise ValueError(
-            "The largest singular value is close to zero. "
-            "`threshold` truncation is not possible."
+            "All singular values are zero. `threshold` truncation is not possible."
         )
     return int(np.count_nonzero((singular_values / sigma0) > threshold))
 

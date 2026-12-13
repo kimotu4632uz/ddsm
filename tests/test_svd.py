@@ -70,8 +70,15 @@ def test_trunc_svd_rejects_unused_threshold(criterion: str) -> None:
 
 def test_trunc_svd_relative_criterion_keeps_rank_one_for_zero_matrix() -> None:
     assert trunc_svd(np.zeros((3, 4)), criterion="relative", threshold=0.0)[1].size == 1
-    with pytest.raises(ValueError, match="close to zero"):
+    with pytest.raises(ValueError, match="All singular values are zero"):
         trunc_svd(np.zeros((3, 4)), criterion="relative", threshold=1.0e-8)
+
+
+@pytest.mark.parametrize("scale", [1.0, 1.0e-13, 1.0e-200, 1.0e200])
+def test_trunc_svd_relative_criterion_is_scale_invariant(scale: float) -> None:
+    matrix = scale * matrix_with_singular_values([10.0, 2.0, 0.6])
+
+    assert trunc_svd(matrix, criterion="relative", threshold=0.1)[1].size == 2
 
 
 def test_trunc_svd_absolute_criterion_depends_on_scale() -> None:
