@@ -188,7 +188,7 @@ def test_invalid_usage_is_rejected(cls: type[EDMD]) -> None:
         cls(**KRON).fit(X, Y).partial_fit(X, Y[:, 0])
 
 
-@pytest.mark.parametrize("params", [{"init": "unknown"}, {"alpha": 0.0}])
+@pytest.mark.parametrize("params", [{"init": "unknown"}, {"alpha": 0.0}, {"alpha": np.nan}, {"alpha": np.inf}])
 def test_online_edmd_rejects_invalid_parameters(params: dict[str, object]) -> None:
     X, Y = make_pairs(20)
     with pytest.raises(ValueError):
@@ -209,3 +209,16 @@ def test_svd_online_edmd_rejects_invalid_parameters(params: dict[str, object]) -
     X, Y = make_pairs(20)
     with pytest.raises(ValueError):
         SVDOnlineEDMD(**KRON, **params).fit(X, Y)
+
+
+def test_svd_online_edmd_keeps_exact_zeros_without_dividing_by_them() -> None:
+    X = np.zeros((4, 1))
+    y = np.array([1., 3., 5., 7.])
+    model = SVDOnlineEDMD(criterion="none")
+    with np.errstate(divide="raise", invalid="raise"):
+        model.fit(X[:2], y[:2])
+        assert model.singular_values_[-1] == 0.0
+        np.testing.assert_allclose(model.predict(X), 2.0)
+        model.partial_fit(X[2:], y[2:])
+        assert model.singular_values_[-1] == 0.0
+        np.testing.assert_allclose(model.predict(X), 4.0)

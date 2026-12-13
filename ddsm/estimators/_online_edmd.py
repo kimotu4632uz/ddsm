@@ -8,7 +8,7 @@ from sklearn.exceptions import NotFittedError
 from sklearn.utils.validation import validate_data
 
 from ..dicts._dicts import IdentityDict
-from ..utils.svd import SVDTruncationCriterion, trunc_svd
+from ..utils.svd import SVDTruncationCriterion, trunc_svd, truncated_pinv_values
 from ._edmd import _BaseEDMD, PsiXDict, PsiYDict
 
 
@@ -259,8 +259,8 @@ class OnlineEDMD(_BaseOnlineEDMD[PsiXDict, PsiYDict]):
         super()._check_params()
         if self.init not in ('identity', 'batch'):
             raise ValueError(f'Invalid init: {self.init}. Must be "identity" or "batch".')
-        if self.alpha <= 0.0:
-            raise ValueError(f'alpha must be positive, got {self.alpha}')
+        if not np.isfinite(self.alpha) or self.alpha <= 0.0:
+            raise ValueError(f'alpha must be finite and positive, got {self.alpha}')
 
     def _initialize(self, PsiX: np.ndarray, Psiy: np.ndarray) -> None:
         """Initialize `K_` and `P_hat_` (Section 2.2 of the paper)."""
@@ -356,6 +356,7 @@ class SVDOnlineEDMD(_BaseOnlineEDMD[PsiXDict, PsiYDict]):
     fraction, so the error accumulates over the updates. Without truncation
     (`'none'` or `threshold=None`), singular values close to zero are kept, and
     the operator may diverge if the lifted data are rank deficient.
+    Exact zeros contribute zero to the pseudoinverse, even without truncation.
 
     References
     ----------
@@ -392,7 +393,8 @@ class SVDOnlineEDMD(_BaseOnlineEDMD[PsiXDict, PsiYDict]):
         self.U_, self.singular_values_, vt = trunc_svd(
             PsiX.T, criterion=self.criterion, threshold=self.threshold, overwrite_a=False
         )
-        self.K_ = (self.U_ / self.singular_values_) @ (vt @ Psiy)
+        s_inv = truncated_pinv_values(self.singular_values_, pinv_tol=0.0)
+        self.K_ = (self.U_ * s_inv) @ (vt @ Psiy)
         self.n_samples_seen_ = PsiX.shape[0]
 
     def _update_lifted(self, psi_x: np.ndarray, psi_y: np.ndarray) -> None:
@@ -411,6 +413,7 @@ class SVDOnlineEDMD(_BaseOnlineEDMD[PsiXDict, PsiYDict]):
 
         # Last row of V_s, i.e. the components of the new column.
         v_new = vt_s[:, -1]
-        gain = self.U_ @ (v_new / self.singular_values_)
+        s_inv = truncated_pinv_values(self.singular_values_, pinv_tol=0.0)
+        gain = self.U_ @ (v_new * s_inv)
         self.K_ += np.outer(gain, psi_y - psi_x @ self.K_)
         self.n_samples_seen_ += 1
