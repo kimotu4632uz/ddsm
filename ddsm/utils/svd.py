@@ -119,6 +119,7 @@ def trunc_svd(
 def truncated_pinv_values(
     singular_values: np.ndarray,
     pinv_tol: float | None,
+    matrix_size: int | None = None,
 ) -> np.ndarray:
     """特異値の閾値付き逆数を返す。
 
@@ -127,8 +128,12 @@ def truncated_pinv_values(
     singular_values : np.ndarray
         特異値の 1 次元配列。
     pinv_tol : float or None
-        擬似逆で無視する特異値の閾値。``None`` の場合は
-        0 でない特異値をすべて使う。
+        擬似逆で無視する特異値の閾値(絶対値)。``None`` の場合は、丸め誤差と
+        区別できない実質 0 の特異値だけを無視する。閾値は
+        「最大特異値 × ``matrix_size`` × 計算機イプシロン」。
+    matrix_size : int or None, optional
+        SVD した行列の行数と列数の大きい方。``pinv_tol`` が ``None`` の場合だけ
+        使う。省略時は特異値の個数を使う。
 
     Returns
     -------
@@ -145,15 +150,20 @@ def truncated_pinv_values(
     if values.ndim != 1:
         raise ValueError(f"singular_values must be 1D, got shape {values.shape}")
 
+    inv = np.zeros(values.shape, dtype=np.result_type(values, np.float64))
+    if values.size == 0:
+        return inv
+
     if pinv_tol is None:
-        mask = values != 0.0
+        dtype = values.dtype if np.issubdtype(values.dtype, np.inexact) else np.float64
+        size = values.size if matrix_size is None else matrix_size
+        tol = float(np.max(values)) * _numerical_rank_rtol(size, dtype)
     else:
         tol = float(pinv_tol)
         if tol < 0.0:
             raise ValueError("pinv_tol must be non-negative")
-        mask = values > tol
+    mask = values > tol
 
-    inv = np.zeros(values.shape, dtype=np.result_type(values, np.float64))
     inv[mask] = 1.0 / values[mask]
     return inv
 
