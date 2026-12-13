@@ -16,34 +16,8 @@ PsiXDict = TypeVar('PsiXDict', bound=BaseDict, default=IdentityDict)
 PsiYDict = TypeVar('PsiYDict', bound=BaseDict, default=IdentityDict)
 
 
-class EDMD(DDSMBaseEstimator, Generic[PsiXDict, PsiYDict]):
-    """
-    Extended Dynamic Mode Decomposition (EDMD) estimator.
-
-    Parameters
-    ----------
-    psix_cls : type[BaseDict], default=IdentityDict
-        Class type for the input lifting dictionary.
-    psix_kwargs : dict, optional
-        Arguments for initializing `psix_cls`.
-    psiy_cls : type[BaseDict], default=IdentityDict
-        Class type for the output lifting dictionary.
-    psiy_kwargs : dict, optional
-        Arguments for initializing `psiy_cls`.
-    reg : {'none', 'lasso', 'ridge'}, default='none'
-        Regularization type for computing the Koopman operator.
-    reg_kwargs : dict, optional
-        Arguments passed to the underlying Scikit-learn regressor.
-
-    Attributes
-    ----------
-    psix_ : BaseDict
-        Fitted input lifting dictionary instance.
-    psiy_ : BaseDict
-        Fitted output lifting dictionary instance.
-    K_ : ndarray
-        The computed Koopman operator (matrix).
-    """
+class _BaseEDMD(DDSMBaseEstimator, Generic[PsiXDict, PsiYDict]):
+    """Shared lifting dictionaries, prediction and operator conventions."""
     psix_: PsiXDict
     psiy_: PsiYDict
     K_: np.ndarray
@@ -51,8 +25,6 @@ class EDMD(DDSMBaseEstimator, Generic[PsiXDict, PsiYDict]):
     _psix_kwargs: dict[str, Any] | None
     _psiy_cls: type[PsiYDict]
     _psiy_kwargs: dict[str, Any] | None
-    _reg: Literal['none', 'lasso', 'ridge']
-    _reg_kwargs: dict[str, Any] | None
     _is_psix_fitted: bool
     _is_psiy_fitted: bool
     _y_ndim_1d: bool
@@ -63,56 +35,31 @@ class EDMD(DDSMBaseEstimator, Generic[PsiXDict, PsiYDict]):
         psix_kwargs: dict[str, Any] | None = None,
         psiy_cls: type[PsiYDict] = IdentityDict,
         psiy_kwargs: dict[str, Any] | None = None,
-        reg:Literal['none', 'lasso', 'ridge'] = 'none',
-        reg_kwargs: dict[str, Any] | None = None
     ) -> None:
-        """Initialize the EDMD estimator."""
-        super(EDMD, self).__init__()
+        super().__init__()
         self.psix_cls = psix_cls
         self.psix_kwargs = psix_kwargs
         self.psiy_cls = psiy_cls
         self.psiy_kwargs = psiy_kwargs
-        self.reg = reg
-        self.reg_kwargs = reg_kwargs
 
-    def fit(self, X: np.ndarray, y: np.ndarray) -> Self:
-        """
-        Fit the EDMD model by estimating the Koopman operator K.
-
-        Parameters
-        ----------
-        X : ndarray of shape (n_samples, n_features)
-            State at current time steps.
-        y : ndarray of shape (n_samples, n_features)
-            State at next time steps.
-
-        Returns
-        -------
-        EDMD
-            The fitted instance.
-        """
+    def _lift_batch(
+        self, X: np.ndarray, y: np.ndarray, sample_weight: np.ndarray | None,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
+        """Validate loss weights and fit dictionaries on the unweighted snapshots."""
         X, y = validate_data(self, X, y, reset=True, multi_output=True)
-        self._y_ndim_1d = (y.ndim == 1)
+        if sample_weight is not None:
+            sample_weight = np.asarray(sample_weight, dtype=np.float64)
+            if sample_weight.shape != (len(X),):
+                raise ValueError("sample_weight must have shape (n_samples,)")
+            if (not np.isfinite(sample_weight).all() or np.any(sample_weight < 0)
+                    or not np.any(sample_weight > 0)):
+                raise ValueError("sample_weight must be finite, nonnegative and not all zero")
+        self._y_ndim_1d = y.ndim == 1
         if self._y_ndim_1d:
-            y = y[:, np.newaxis]
+            y = y[:, None]
         self._fit_psix(X)
         self._fit_psiy(y)
-        PsiX = self.psix_.lift(X)
-        Psiy = self.psiy_.lift(y)
-        if self.reg == 'none':
-            G = PsiX.T @ PsiX
-            A = PsiX.T @ Psiy
-            self.K_ = linalg.pinv(G) @ A
-        elif self.reg == 'lasso' or self.reg == 'ridge':
-            reg_kwargs = self.reg_kwargs.copy() if self.reg_kwargs is not None else {}
-            reg_kwargs.setdefault('fit_intercept', False)
-            reg = Lasso(**reg_kwargs) if self.reg == 'lasso' else Ridge(**reg_kwargs)
-            reg.fit(PsiX, Psiy)
-            self.K_ = np.atleast_2d(reg.coef_).T
-
-        else:
-            raise ValueError(f'Invalid regularization type: {self.reg}. Must be one of "none", "lasso", or "ridge".')
-        return self
+        return self.psix_.lift(X), self.psiy_.lift(y), sample_weight
 
     def predict(self, X: np.ndarray) -> np.ndarray:
         """
@@ -269,6 +216,120 @@ class EDMD(DDSMBaseEstimator, Generic[PsiXDict, PsiYDict]):
         self._is_psiy_fitted = False
 
     @property
+    def is_psix_fitted(self) -> bool:
+        """
+        Status indicating whether the input lifting dictionary has been fitted.
+        """
+        return self._is_psix_fitted
+
+    @is_psix_fitted.setter
+    def is_psix_fitted(self, value: bool) -> None:
+        self._is_psix_fitted = value
+
+    @property
+    def is_psiy_fitted(self) -> bool:
+        """
+        Status indicating whether the output lifting dictionary has been fitted.
+        """
+        return self._is_psiy_fitted
+
+    @is_psiy_fitted.setter
+    def is_psiy_fitted(self, value: bool) -> None:
+        self._is_psiy_fitted = value
+
+
+def _apply_sample_weight(
+    X: np.ndarray, y: np.ndarray, sample_weight: np.ndarray | None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Scale lifted rows by the square root of each loss weight."""
+    if sample_weight is None:
+        return X, y
+    scale = np.sqrt(sample_weight)[:, None]
+    return X * scale, y * scale
+
+
+class EDMD(_BaseEDMD[PsiXDict, PsiYDict]):
+    """
+    Extended Dynamic Mode Decomposition (EDMD) estimator.
+
+    Parameters
+    ----------
+    psix_cls : type[BaseDict], default=IdentityDict
+        Class type for the input lifting dictionary.
+    psix_kwargs : dict, optional
+        Arguments for initializing `psix_cls`.
+    psiy_cls : type[BaseDict], default=IdentityDict
+        Class type for the output lifting dictionary.
+    psiy_kwargs : dict, optional
+        Arguments for initializing `psiy_cls`.
+    reg : {'none', 'lasso', 'ridge'}, default='none'
+        Regularization type for computing the Koopman operator.
+    reg_kwargs : dict, optional
+        Arguments passed to the underlying Scikit-learn regressor.
+
+    Attributes
+    ----------
+    psix_ : BaseDict
+        Fitted input lifting dictionary instance.
+    psiy_ : BaseDict
+        Fitted output lifting dictionary instance.
+    K_ : ndarray
+        The computed Koopman operator (matrix).
+    """
+    _reg: Literal['none', 'lasso', 'ridge']
+    _reg_kwargs: dict[str, Any] | None
+
+    def __init__(
+        self,
+        psix_cls: type[PsiXDict] = IdentityDict,
+        psix_kwargs: dict[str, Any] | None = None,
+        psiy_cls: type[PsiYDict] = IdentityDict,
+        psiy_kwargs: dict[str, Any] | None = None,
+        reg: Literal['none', 'lasso', 'ridge'] = 'none',
+        reg_kwargs: dict[str, Any] | None = None
+    ) -> None:
+        """Initialize the EDMD estimator."""
+        super().__init__(psix_cls, psix_kwargs, psiy_cls, psiy_kwargs)
+        self.reg = reg
+        self.reg_kwargs = reg_kwargs
+
+    def fit(self, X: np.ndarray, y: np.ndarray, sample_weight: np.ndarray | None = None) -> Self:
+        """
+        Fit the EDMD model by estimating the Koopman operator K.
+
+        Parameters
+        ----------
+        X : ndarray of shape (n_samples, n_features)
+            State at current time steps.
+        y : ndarray of shape (n_samples, n_features)
+            State at next time steps.
+
+        sample_weight : ndarray of shape (n_samples,), optional
+            Nonnegative loss weights, applied after fitting the dictionaries.
+
+        Returns
+        -------
+        EDMD
+            The fitted instance.
+        """
+        PsiX, Psiy, sample_weight = self._lift_batch(X, y, sample_weight)
+        if self.reg == 'none':
+            PsiX, Psiy = _apply_sample_weight(PsiX, Psiy, sample_weight)
+            G = PsiX.T @ PsiX
+            A = PsiX.T @ Psiy
+            self.K_ = linalg.pinv(G) @ A
+        elif self.reg == 'lasso' or self.reg == 'ridge':
+            reg_kwargs = self.reg_kwargs.copy() if self.reg_kwargs is not None else {}
+            reg_kwargs.setdefault('fit_intercept', False)
+            reg = Lasso(**reg_kwargs) if self.reg == 'lasso' else Ridge(**reg_kwargs)
+            reg.fit(PsiX, Psiy, sample_weight=sample_weight)
+            self.K_ = np.atleast_2d(reg.coef_).T
+
+        else:
+            raise ValueError(f'Invalid regularization type: {self.reg}. Must be one of "none", "lasso", or "ridge".')
+        return self
+
+    @property
     def reg(self) -> Literal['none', 'lasso', 'ridge']:
         """
         The type of regularization to use during fitting.
@@ -291,25 +352,3 @@ class EDMD(DDSMBaseEstimator, Generic[PsiXDict, PsiYDict]):
     @reg_kwargs.setter
     def reg_kwargs(self, value: dict[str, Any] | None) -> None:
         self._reg_kwargs = value
-
-    @property
-    def is_psix_fitted(self) -> bool:
-        """
-        Status indicating whether the input lifting dictionary has been fitted.
-        """
-        return self._is_psix_fitted
-
-    @is_psix_fitted.setter
-    def is_psix_fitted(self, value: bool) -> None:
-        self._is_psix_fitted = value
-
-    @property
-    def is_psiy_fitted(self) -> bool:
-        """
-        Status indicating whether the output lifting dictionary has been fitted.
-        """
-        return self._is_psiy_fitted
-
-    @is_psiy_fitted.setter
-    def is_psiy_fitted(self, value: bool) -> None:
-        self._is_psiy_fitted = value

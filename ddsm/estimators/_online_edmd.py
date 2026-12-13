@@ -9,15 +9,15 @@ from sklearn.utils.validation import validate_data
 
 from ..dicts._dicts import IdentityDict
 from ..utils.svd import SVDTruncationCriterion, trunc_svd
-from ._edmd import EDMD, PsiXDict, PsiYDict
+from ._edmd import _BaseEDMD, PsiXDict, PsiYDict
 
 
-class _BaseOnlineEDMD(EDMD[PsiXDict, PsiYDict]):
+class _BaseOnlineEDMD(_BaseEDMD[PsiXDict, PsiYDict]):
     """
     Common interface of the online EDMD estimators.
 
     The dictionaries, `predict` and the operator properties are inherited from
-    `EDMD`. Subclasses implement how the lifted data initialize and update the
+    `_BaseEDMD`. Subclasses implement how the lifted data initialize and update the
     operator `K_`.
     """
     rho: float
