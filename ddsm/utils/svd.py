@@ -8,7 +8,7 @@ import numpy.typing as npt
 from scipy import linalg
 
 SVDTruncationCriterion = Literal[
-    "none", "relative", "absolute", "cumulative", "energy", "numerical_rank"
+    "none", "relative", "absolute", "cumulative", "energy", "frobenius", "numerical_rank"
 ]
 
 
@@ -57,7 +57,7 @@ def _validate_threshold(criterion: SVDTruncationCriterion, threshold: float | No
         raise ValueError(f"threshold must be finite and non-negative, got {threshold}")
     if criterion == "relative" and threshold >= 1.0:
         raise ValueError(f'threshold must be less than 1 for criterion="relative", got {threshold}')
-    if criterion in ("cumulative", "energy") and threshold > 1.0:
+    if criterion in ("cumulative", "energy", "frobenius") and threshold > 1.0:
         raise ValueError(f'threshold must be at most 1 for criterion="{criterion}", got {threshold}')
 
 
@@ -111,6 +111,8 @@ def trunc_svd(
         - ``"absolute"``: ``threshold`` より大きいもの。
         - ``"cumulative"``: 累積和の割合が ``threshold`` を超えるところまで。
         - ``"energy"``: 二乗の累積和の割合が ``threshold`` を超えるところまで。
+        - ``"frobenius"``: 相対 Frobenius 誤差が ``threshold`` 以下となる最小の
+          ランク（最低 1）。``max_rank`` でさらに制限すると許容誤差を超える場合がある。
         - ``"numerical_rank"``: 丸め誤差と区別できない実質 0 のものを除く
           すべて。最大特異値に対する比が「行数と列数の大きい方 × 計算機
           イプシロン」以下のものを除く(``numpy.linalg.matrix_rank`` の既定の
@@ -118,7 +120,8 @@ def trunc_svd(
     threshold : float or None, optional
         打ち切り閾値。``None`` の場合は基準による打ち切りを行わない。
         指定できる範囲は、``"relative"`` では 0 以上 1 未満、``"absolute"`` では
-        0 以上、``"cumulative"`` と ``"energy"`` では 0 以上 1 以下。閾値を
+        0 以上、``"cumulative"``、``"energy"``、
+        ``"frobenius"`` では 0 以上 1 以下。閾値を
         使わない ``"none"`` と ``"numerical_rank"`` では指定できない。
     max_rank : int or None, optional
         rank の上限(1 以上)。``None`` の場合は上限なし。
@@ -364,6 +367,13 @@ def _cumulative_truncation_rank(
     return int(indices[0] + 1)
 
 
+def _frobenius_truncation_rank(singular_values: np.ndarray, threshold: float) -> int:
+    """捨てる特異値のノルムが全体の threshold 倍以下になる最小ランクを返す。"""
+    # 小さな許容誤差でも桁落ちしないよう、末尾から直接ノルムを求める。
+    tails = np.hypot.accumulate(singular_values[::-1])
+    return max(1, int(np.count_nonzero(tails > threshold * tails[-1])))
+
+
 def _truncation_rank(
     singular_values: np.ndarray,
     *,
@@ -407,6 +417,8 @@ def _truncation_rank(
         rank = _numerical_rank(singular_values, matrix_size)
     elif criterion == "none" or threshold is None:
         rank = singular_values.size
+    elif criterion == "frobenius":
+        rank = _frobenius_truncation_rank(singular_values, threshold)
     elif criterion == "relative":
         rank = _relative_truncation_rank(singular_values, threshold)
     elif criterion == "absolute":

@@ -22,6 +22,7 @@ def matrix_with_singular_values(sigma: list[float], n_cols: int = 8) -> np.ndarr
         ("relative", None, 4),
         ("cumulative", None, 4),
         ("energy", None, 4),
+        ("frobenius", None, 4),
     ],
 )
 def test_trunc_svd_rank(criterion: str, threshold: float | None, expected_rank: int) -> None:
@@ -99,11 +100,12 @@ def test_trunc_svd_absolute_criterion_depends_on_scale() -> None:
 @pytest.mark.parametrize(
     ("criterion", "threshold"),
     [
-        *[(c, t) for c in ("relative", "absolute", "cumulative", "energy") for t in (-1.0, np.nan, np.inf)],
+        *[(c, t) for c in ("relative", "absolute", "cumulative", "energy", "frobenius") for t in (-1.0, np.nan, np.inf)],
         ("relative", 1.0),
         ("absolute", 10.1),
         ("cumulative", 1.1),
         ("energy", 1.1),
+        ("frobenius", 1.1),
     ],
 )
 def test_trunc_svd_rejects_invalid_threshold(criterion: str, threshold: float) -> None:
@@ -156,3 +158,18 @@ def test_truncated_pinv_values_respects_explicit_threshold() -> None:
 @pytest.mark.parametrize("values", [[], [0.0, 0.0]])
 def test_truncated_pinv_values_handles_no_nonzero_values(values: list[float]) -> None:
     assert np.array_equal(truncated_pinv_values(np.array(values), None), np.zeros(len(values)))
+
+
+@pytest.mark.parametrize("threshold, rank", [(0., 2), (0.599, 2), (0.6, 1), (1., 1)])
+def test_frobenius_threshold_is_inclusive(threshold, rank):
+    x = np.diag([4., 3., 0.])
+    u, s, vt = trunc_svd(x, criterion="frobenius", threshold=threshold, overwrite_a=False)
+    assert len(s) == rank
+    assert np.linalg.norm(x - (u * s) @ vt) <= threshold * np.linalg.norm(x)
+
+
+def test_frobenius_small_threshold_and_rank_cap():
+    x = np.diag([1., 1e-10, 1e-13])
+    for cap, rank in [(None, 2), (1, 1)]:
+        _, s, _ = trunc_svd(x, criterion="frobenius", threshold=1e-12, max_rank=cap, overwrite_a=False)
+        assert len(s) == rank
