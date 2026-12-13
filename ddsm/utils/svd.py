@@ -61,29 +61,18 @@ def _validate_threshold(criterion: SVDTruncationCriterion, threshold: float | No
         raise ValueError(f'threshold must be at most 1 for criterion="{criterion}", got {threshold}')
 
 
-def _validate_max_rank(max_rank: int | None) -> None:
-    """rank の上限が 1 以上の整数かを検証する。
-
-    Parameters
-    ----------
-    max_rank : int or None
-        rank の上限。``None`` の場合は上限なし。
-
-    Raises
-    ------
-    ValueError
-        1 以上の整数でない場合。
-    """
-    if max_rank is None:
+def _validate_positive_integer(value: int | None, name: str) -> None:
+    """省略可能なサイズまたはランクが正の整数か検証する。"""
+    if value is None:
         return
-    message = f"max_rank must be a positive integer or None, got {max_rank}"
-    if isinstance(max_rank, bool):
+    message = f"{name} must be a positive integer or None, got {value}"
+    if isinstance(value, (bool, np.bool_)):
         raise ValueError(message)
     try:
-        value = index(max_rank)
+        size = index(value)
     except TypeError as exc:
         raise ValueError(message) from exc
-    if value < 1:
+    if size < 1:
         raise ValueError(message)
 
 
@@ -94,8 +83,8 @@ def trunc_svd(
     threshold: float | None = None,
     max_rank: int | None = None,
     full_matrices: bool = False,
-    overwrite_a: bool = True,
-    check_finite: bool = False,
+    overwrite_a: bool = False,
+    check_finite: bool = True,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """行列の SVD を計算し、指定した基準で打ち切る。
 
@@ -128,9 +117,9 @@ def trunc_svd(
     full_matrices : bool, optional
         ``scipy.linalg.svd`` に渡す ``full_matrices``。
     overwrite_a : bool, optional
-        ``scipy.linalg.svd`` に渡す ``overwrite_a``。
+        ``scipy.linalg.svd`` に渡す ``overwrite_a``。既定では入力を上書きしない。
     check_finite : bool, optional
-        ``scipy.linalg.svd`` に渡す ``check_finite``。
+        ``scipy.linalg.svd`` に渡す ``check_finite``。既定では非有限値を拒否する。
 
     Returns
     -------
@@ -152,8 +141,10 @@ def trunc_svd(
     n_rows, n_cols = array.shape
     if n_rows == 0 or n_cols == 0:
         raise ValueError("SVD requires a non-empty matrix.")
+    if criterion not in get_args(SVDTruncationCriterion):
+        raise ValueError(f"unsupported SVD truncation criterion: {criterion}")
     _validate_threshold(criterion, threshold)
-    _validate_max_rank(max_rank)
+    _validate_positive_integer(max_rank, "max_rank")
 
     u, s, vt = linalg.svd(
         array,
@@ -199,11 +190,15 @@ def truncated_pinv_values(
     ------
     ValueError
         ``singular_values`` が 1 次元でない場合、または
-        ``pinv_tol`` が負の場合。
+        ``pinv_tol`` が非有限値か負、または ``matrix_size`` が正の整数でない場合。
     """
     values = np.asarray(singular_values)
     if values.ndim != 1:
         raise ValueError(f"singular_values must be 1D, got shape {values.shape}")
+
+    _validate_positive_integer(matrix_size, "matrix_size")
+    if pinv_tol is not None and (not np.isfinite(pinv_tol) or pinv_tol < 0):
+        raise ValueError("pinv_tol must be finite and non-negative")
 
     inv = np.zeros(values.shape, dtype=np.result_type(values, np.float64))
     if values.size == 0:
@@ -215,8 +210,6 @@ def truncated_pinv_values(
         tol = float(np.max(values)) * _numerical_rank_rtol(size, dtype)
     else:
         tol = float(pinv_tol)
-        if tol < 0.0:
-            raise ValueError("pinv_tol must be non-negative")
     mask = values > tol
 
     inv[mask] = 1.0 / values[mask]
@@ -405,13 +398,10 @@ def _truncation_rank(
     Raises
     ------
     ValueError
-        特異値が空、または打ち切り基準が不正な場合。
+        特異値が空、または指定した基準でランクを決定できない場合。
     """
     if singular_values.size == 0:
         raise ValueError("SVD returned no singular values.")
-
-    if criterion not in get_args(SVDTruncationCriterion):
-        raise ValueError(f"unsupported SVD truncation criterion: {criterion}")
 
     if criterion == "numerical_rank":
         rank = _numerical_rank(singular_values, matrix_size)

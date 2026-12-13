@@ -173,3 +173,34 @@ def test_frobenius_small_threshold_and_rank_cap():
     for cap, rank in [(None, 2), (1, 1)]:
         _, s, _ = trunc_svd(x, criterion="frobenius", threshold=1e-12, max_rank=cap, overwrite_a=False)
         assert len(s) == rank
+
+
+def test_trunc_svd_preserves_input_by_default() -> None:
+    matrix = np.asfortranarray([[1., 2.], [3., 4.]])
+    original = matrix.copy()
+    trunc_svd(matrix)
+    np.testing.assert_array_equal(matrix, original)
+
+
+@pytest.mark.parametrize("value", [np.inf, np.nan])
+def test_trunc_svd_checks_finite_by_default(value):
+    with pytest.raises(ValueError):
+        trunc_svd(np.array([[value]]))
+
+
+def test_invalid_criterion_is_rejected_before_svd(monkeypatch):
+    monkeypatch.setattr("ddsm.utils.svd.linalg.svd", lambda *a, **kw: pytest.fail("unexpected SVD"))
+    with pytest.raises(ValueError, match="criterion"):
+        trunc_svd(np.eye(2), criterion="unknown")
+
+
+@pytest.mark.parametrize("tol", [-1., np.nan, np.inf])
+def test_invalid_pinv_tol(tol):
+    with pytest.raises(ValueError, match="pinv_tol"):
+        truncated_pinv_values(np.array([1.]), tol)
+
+
+@pytest.mark.parametrize("size", [0, -1, 1.5, True, np.bool_(True)])
+def test_invalid_matrix_size(size):
+    with pytest.raises(ValueError, match="matrix_size"):
+        truncated_pinv_values(np.array([1.]), None, matrix_size=size)
