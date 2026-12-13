@@ -50,7 +50,7 @@ def trunc_svd(
     ------
     ValueError
         入力が 2 次元でない、空行列である、基準が不正、または
-        相対打ち切りで最大特異値が 0 に近い場合。
+        相対打ち切りで閾値が負か最大特異値が 0 に近い場合。
     """
     array = np.asarray(matrix)
     if array.ndim != 2:
@@ -128,26 +128,33 @@ def _relative_truncation_rank(
     singular_values : np.ndarray
         特異値の 1 次元配列。
     threshold : float or None
-        相対閾値。``None`` または 0 以下なら全 rank を残す。
+        相対閾値。最大特異値に対する比がこれより大きい特異値を残すので、
+        0 ならちょうど 0 の特異値だけを捨てる。``None`` なら全 rank を残す。
 
     Returns
     -------
     int
-        残す rank。
+        残す rank。``threshold`` が 0 で特異値がすべて 0 の場合は、比を
+        計算できないので 1 とする。
 
     Raises
     ------
     ValueError
-        特異値が空、または ``threshold`` が正で最大特異値が
-        0 に近い場合。
+        特異値が空、``threshold`` が負、または ``threshold`` が正で
+        最大特異値が 0 に近い場合。
     """
     if singular_values.size == 0:
         raise ValueError("singular_values must be non-empty.")
-    if threshold is None or threshold <= 0.0:
+    if threshold is None:
         return singular_values.size
 
+    if threshold < 0.0:
+        raise ValueError(f"threshold must be non-negative, got {threshold}")
+
     sigma0 = float(singular_values[0])
-    if is_close_float(sigma0, 0.0):
+    if threshold == 0.0 and sigma0 == 0.0:
+        return 1
+    if threshold > 0.0 and is_close_float(sigma0, 0.0):
         raise ValueError(
             "The largest singular value is close to zero. "
             "`threshold` truncation is not possible."
