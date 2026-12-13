@@ -70,6 +70,25 @@ class BaseMonomials(BaseDict):
         self.fit(X)
         return np.prod(X[:, np.newaxis, :] ** self.degree_list_[np.newaxis, :, :], axis=2)
 
+    def lift_point_unchecked(self, x: np.ndarray) -> np.ndarray:
+        """
+        Transform a single state into the monomial feature space.
+
+        The input is not validated, and the dictionary must be fitted.
+
+        Parameters
+        ----------
+        x : ndarray of shape (n_features,)
+            A single state.
+
+        Returns
+        -------
+        ndarray of shape (n_monomials,)
+            Evaluated monomials.
+        """
+        x = np.asarray(x, dtype=np.float64).reshape(-1)
+        return np.prod(x ** self.degree_list_, axis=1)
+
     def reconstruct(self, PsiX: np.ndarray) -> np.ndarray:
         """
         Extract first-order terms from the monomial features.

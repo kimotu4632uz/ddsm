@@ -65,6 +65,25 @@ class BaseDict(abc.ABC):
         """
         pass
 
+    def lift_point_unchecked(self, x: np.ndarray) -> np.ndarray:
+        """
+        Map a single state to the lifted feature space.
+
+        Subclasses may override this method to skip the input validation of
+        `lift`. The dictionary must be fitted in that case.
+
+        Parameters
+        ----------
+        x : ndarray of shape (n_features,)
+            A single state.
+
+        Returns
+        -------
+        ndarray of shape (n_lifted_features,)
+            Lifted state.
+        """
+        return self.lift(np.asarray(x).reshape(1, -1))[0]
+
     @abc.abstractmethod
     def reconstruct(self, PsiX: np.ndarray) -> np.ndarray:
         """

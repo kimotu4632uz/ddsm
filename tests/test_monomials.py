@@ -3,6 +3,8 @@ from collections.abc import Callable
 import numpy as np
 import pytest
 
+from ddsm.base import BaseDict
+from ddsm.dicts import IdentityDict
 from ddsm.dicts.monomials import BaseMonomials, KronMonomialsDict, MonomialsDict
 from ddsm.estimators import gEDMD
 
@@ -40,6 +42,15 @@ def test_diff_matches_finite_difference(make_dict: Callable[[], BaseMonomials], 
 
     assert psi.diff(X).shape == (X.shape[0], len(psi), dim)
     assert np.allclose(psi.diff(X), expected, atol=1.0e-8)
+
+
+@pytest.mark.parametrize("make_dict", [*DICTS, pytest.param(IdentityDict, id="identity")])
+def test_lift_point_unchecked_matches_lift(make_dict: Callable[[], BaseDict]) -> None:
+    psi = make_dict()
+    X = sample_states(dim=3)
+
+    for x, expected in zip(X, psi.lift(X), strict=True):
+        assert np.allclose(psi.lift_point_unchecked(x), expected)
 
 
 def test_gedmd_recovers_van_der_pol_drift() -> None:
