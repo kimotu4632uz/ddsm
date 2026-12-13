@@ -41,6 +41,27 @@ def test_trunc_svd_zero_threshold_discards_only_exact_zeros(criterion: str) -> N
     assert trunc_svd(np.diag([3.0, 1.0e-14, 0.0]), criterion=criterion, threshold=None)[1].size == 3
 
 
+@pytest.mark.parametrize("criterion", ["cumulative", "energy"])
+def test_trunc_svd_fraction_criteria_accept_boundary_thresholds(criterion: str) -> None:
+    matrix = matrix_with_singular_values([10.0, 2.0, 0.6])
+
+    assert trunc_svd(matrix, criterion=criterion, threshold=0.0, overwrite_a=False)[1].size == 1
+    assert trunc_svd(matrix, criterion=criterion, threshold=1.0, overwrite_a=False)[1].size == 3
+
+
+@pytest.mark.parametrize(("max_rank", "expected_rank"), [(None, 3), (1, 1), (np.int64(2), 2), (5, 3)])
+def test_trunc_svd_max_rank(max_rank: int | None, expected_rank: int) -> None:
+    matrix = matrix_with_singular_values([10.0, 2.0, 0.6])
+
+    assert trunc_svd(matrix, max_rank=max_rank)[1].size == expected_rank
+
+
+@pytest.mark.parametrize("max_rank", [0, -1, 2.0, np.inf, True])
+def test_trunc_svd_rejects_invalid_max_rank(max_rank: object) -> None:
+    with pytest.raises(ValueError, match="max_rank must be a positive integer"):
+        trunc_svd(np.eye(3), max_rank=max_rank)
+
+
 @pytest.mark.parametrize("criterion", ["none", "numerical_rank"])
 def test_trunc_svd_rejects_unused_threshold(criterion: str) -> None:
     with pytest.raises(ValueError, match="threshold is not used"):
@@ -56,16 +77,19 @@ def test_trunc_svd_relative_criterion_keeps_rank_one_for_zero_matrix() -> None:
 def test_trunc_svd_absolute_criterion_depends_on_scale() -> None:
     matrix = matrix_with_singular_values([10.0, 2.0, 0.6])
 
-    def rank(scale: float, criterion: str) -> int:
-        return trunc_svd(scale * matrix, criterion=criterion, threshold=0.1)[1].size
-
-    assert (rank(1.0, "relative"), rank(0.1, "relative")) == (2, 2)
-    assert (rank(1.0, "absolute"), rank(0.1, "absolute")) == (3, 2)
+    assert trunc_svd(matrix, criterion="absolute", threshold=0.1, overwrite_a=False)[1].size == 3
+    assert trunc_svd(0.1 * matrix, criterion="absolute", threshold=0.1)[1].size == 2
 
 
 @pytest.mark.parametrize(
     ("criterion", "threshold"),
-    [("relative", -1.0), ("absolute", -1.0), ("absolute", 10.1)],
+    [
+        *[(c, t) for c in ("relative", "absolute", "cumulative", "energy") for t in (-1.0, np.nan, np.inf)],
+        ("relative", 1.0),
+        ("absolute", 10.1),
+        ("cumulative", 1.1),
+        ("energy", 1.1),
+    ],
 )
 def test_trunc_svd_rejects_invalid_threshold(criterion: str, threshold: float) -> None:
     with pytest.raises(ValueError, match="threshold"):

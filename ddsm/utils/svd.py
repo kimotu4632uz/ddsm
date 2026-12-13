@@ -1,5 +1,6 @@
 """SVD と特異値に基づく rank 打ち切りの utility を提供するモジュール。"""
 
+from operator import index
 from typing import Literal
 
 import numpy as np
@@ -35,6 +36,59 @@ def _numerical_rank_rtol(size: int, dtype: npt.DTypeLike = np.float64) -> float:
     return float(size * np.finfo(dtype).eps)
 
 
+def _validate_threshold(criterion: SVDTruncationCriterion, threshold: float | None) -> None:
+    """打ち切り閾値が基準に対して有効な値かを検証する。
+
+    Parameters
+    ----------
+    criterion : SVDTruncationCriterion
+        打ち切り基準。
+    threshold : float or None
+        打ち切り閾値。
+
+    Raises
+    ------
+    ValueError
+        閾値を使わない基準で指定された、有限でない、または範囲外の場合。
+    """
+    if threshold is None:
+        return
+    if criterion in ("none", "numerical_rank"):
+        raise ValueError(f'threshold is not used with criterion="{criterion}"')
+    if not np.isfinite(threshold) or threshold < 0.0:
+        raise ValueError(f"threshold must be finite and non-negative, got {threshold}")
+    if criterion == "relative" and threshold >= 1.0:
+        raise ValueError(f'threshold must be less than 1 for criterion="relative", got {threshold}')
+    if criterion in ("cumulative", "energy") and threshold > 1.0:
+        raise ValueError(f'threshold must be at most 1 for criterion="{criterion}", got {threshold}')
+
+
+def _validate_max_rank(max_rank: int | None) -> None:
+    """rank の上限が 1 以上の整数かを検証する。
+
+    Parameters
+    ----------
+    max_rank : int or None
+        rank の上限。``None`` の場合は上限なし。
+
+    Raises
+    ------
+    ValueError
+        1 以上の整数でない場合。
+    """
+    if max_rank is None:
+        return
+    message = f"max_rank must be a positive integer or None, got {max_rank}"
+    if isinstance(max_rank, bool):
+        raise ValueError(message)
+    try:
+        value = index(max_rank)
+    except TypeError as exc:
+        raise ValueError(message) from exc
+    if value < 1:
+        raise ValueError(message)
+
+
 def trunc_svd(
     matrix: np.ndarray,
     *,
@@ -65,9 +119,11 @@ def trunc_svd(
           基準と同じ)。
     threshold : float or None, optional
         打ち切り閾値。``None`` の場合は基準による打ち切りを行わない。
-        閾値を使わない ``"none"`` と ``"numerical_rank"`` では指定できない。
+        指定できる範囲は、``"relative"`` では 0 以上 1 未満、``"absolute"`` では
+        0 以上、``"cumulative"`` と ``"energy"`` では 0 以上 1 以下。閾値を
+        使わない ``"none"`` と ``"numerical_rank"`` では指定できない。
     max_rank : int or None, optional
-        rank の上限。``None`` の場合は上限なし。
+        rank の上限(1 以上)。``None`` の場合は上限なし。
     full_matrices : bool, optional
         ``scipy.linalg.svd`` に渡す ``full_matrices``。
     overwrite_a : bool, optional
@@ -83,9 +139,8 @@ def trunc_svd(
     Raises
     ------
     ValueError
-        入力が 2 次元でない、空行列である、または基準が不正な場合。
-        ``"none"`` と ``"numerical_rank"`` で閾値を指定した場合。
-        ``"relative"`` と ``"absolute"`` で閾値が負の場合。
+        入力が 2 次元でない、空行列である、または基準、閾値、``max_rank`` が
+        不正な場合。
         ``"relative"`` で最大特異値が 0 に近い、``"absolute"`` ですべての
         特異値が閾値以下、または ``"numerical_rank"`` ですべての特異値が
         0 の場合。
@@ -97,8 +152,8 @@ def trunc_svd(
     n_rows, n_cols = array.shape
     if n_rows == 0 or n_cols == 0:
         raise ValueError("SVD requires a non-empty matrix.")
-    if criterion in ("none", "numerical_rank") and threshold is not None:
-        raise ValueError(f'threshold is not used with criterion="{criterion}"')
+    _validate_threshold(criterion, threshold)
+    _validate_max_rank(max_rank)
 
     u, s, vt = linalg.svd(
         array,
@@ -191,16 +246,13 @@ def _relative_truncation_rank(
     Raises
     ------
     ValueError
-        特異値が空、``threshold`` が負、または ``threshold`` が正で
-        最大特異値が 0 に近い場合。
+        特異値が空、または ``threshold`` が正で最大特異値が
+        0 に近い場合。
     """
     if singular_values.size == 0:
         raise ValueError("singular_values must be non-empty.")
     if threshold is None:
         return singular_values.size
-
-    if threshold < 0.0:
-        raise ValueError(f"threshold must be non-negative, got {threshold}")
 
     sigma0 = float(singular_values[0])
     if threshold == 0.0 and sigma0 == 0.0:
@@ -234,15 +286,12 @@ def _absolute_truncation_rank(
     Raises
     ------
     ValueError
-        特異値が空、``threshold`` が負、またはすべての特異値が
-        ``threshold`` 以下の場合。
+        特異値が空、またはすべての特異値が ``threshold`` 以下の場合。
     """
     if singular_values.size == 0:
         raise ValueError("singular_values must be non-empty.")
     if threshold is None:
         return singular_values.size
-    if threshold < 0.0:
-        raise ValueError(f"threshold must be non-negative, got {threshold}")
 
     rank = int(np.count_nonzero(singular_values > threshold))
     if rank == 0:
@@ -378,5 +427,5 @@ def _truncation_rank(
         raise ValueError(f"unsupported SVD truncation criterion: {criterion}")
 
     if max_rank is not None:
-        rank = min(rank, int(max_rank))
+        rank = min(rank, max_rank)
     return rank
