@@ -1,7 +1,7 @@
 """SVD と特異値に基づく rank 打ち切りの utility を提供するモジュール。"""
 
 from operator import index
-from typing import Literal
+from typing import Literal, get_args
 
 import numpy as np
 import numpy.typing as npt
@@ -222,7 +222,7 @@ def truncated_pinv_values(
 
 def _relative_truncation_rank(
     singular_values: np.ndarray,
-    threshold: float | None,
+    threshold: float,
 ) -> int:
     """最大特異値に対する相対閾値で残す rank を返す。
 
@@ -230,9 +230,9 @@ def _relative_truncation_rank(
     ----------
     singular_values : np.ndarray
         特異値の 1 次元配列。
-    threshold : float or None
+    threshold : float
         相対閾値。最大特異値に対する比がこれより大きい特異値を残すので、
-        0 ならちょうど 0 の特異値だけを捨てる。``None`` なら全 rank を残す。
+        0 ならちょうど 0 の特異値だけを捨てる。
 
     Returns
     -------
@@ -247,8 +247,6 @@ def _relative_truncation_rank(
     """
     if singular_values.size == 0:
         raise ValueError("singular_values must be non-empty.")
-    if threshold is None:
-        return singular_values.size
 
     sigma0 = float(singular_values[0])
     if sigma0 == 0.0:
@@ -262,7 +260,7 @@ def _relative_truncation_rank(
 
 def _absolute_truncation_rank(
     singular_values: np.ndarray,
-    threshold: float | None,
+    threshold: float,
 ) -> int:
     """特異値そのものの値に対する閾値で残す rank を返す。
 
@@ -270,8 +268,8 @@ def _absolute_truncation_rank(
     ----------
     singular_values : np.ndarray
         特異値の 1 次元配列。
-    threshold : float or None
-        閾値。これより大きい特異値を残す。``None`` なら全 rank を残す。
+    threshold : float
+        閾値。これより大きい特異値を残す。
 
     Returns
     -------
@@ -285,8 +283,6 @@ def _absolute_truncation_rank(
     """
     if singular_values.size == 0:
         raise ValueError("singular_values must be non-empty.")
-    if threshold is None:
-        return singular_values.size
 
     rank = int(np.count_nonzero(singular_values > threshold))
     if rank == 0:
@@ -328,7 +324,7 @@ def _numerical_rank(singular_values: np.ndarray, matrix_size: int) -> int:
 
 def _cumulative_truncation_rank(
     singular_values: np.ndarray,
-    threshold: float | None,
+    threshold: float,
     *,
     squared: bool = False,
 ) -> int:
@@ -338,8 +334,8 @@ def _cumulative_truncation_rank(
     ----------
     singular_values : np.ndarray
         特異値の 1 次元配列。
-    threshold : float or None
-        累積寄与率の閾値。``None`` なら全 rank を残す。
+    threshold : float
+        累積寄与率の閾値。
     squared : bool, optional
         True の場合は特異値の二乗和で累積寄与率を計算する。
 
@@ -355,8 +351,6 @@ def _cumulative_truncation_rank(
     """
     if singular_values.size == 0:
         raise ValueError("singular_values must be non-empty.")
-    if threshold is None:
-        return singular_values.size
 
     weights = singular_values**2 if squared else singular_values
     total = weights[-1] if weights.size == 1 else np.sum(weights)
@@ -387,7 +381,7 @@ def _truncation_rank(
     criterion : SVDTruncationCriterion
         打ち切り基準。
     threshold : float or None
-        打ち切り閾値。
+        打ち切り閾値。``None`` の場合は打ち切らない。
     max_rank : int or None
         rank の上限。
     matrix_size : int
@@ -406,20 +400,21 @@ def _truncation_rank(
     if singular_values.size == 0:
         raise ValueError("SVD returned no singular values.")
 
-    if criterion == "none":
+    if criterion not in get_args(SVDTruncationCriterion):
+        raise ValueError(f"unsupported SVD truncation criterion: {criterion}")
+
+    if criterion == "numerical_rank":
+        rank = _numerical_rank(singular_values, matrix_size)
+    elif criterion == "none" or threshold is None:
         rank = singular_values.size
     elif criterion == "relative":
         rank = _relative_truncation_rank(singular_values, threshold)
     elif criterion == "absolute":
         rank = _absolute_truncation_rank(singular_values, threshold)
-    elif criterion == "numerical_rank":
-        rank = _numerical_rank(singular_values, matrix_size)
-    elif criterion == "cumulative":
-        rank = _cumulative_truncation_rank(singular_values, threshold, squared=False)
-    elif criterion == "energy":
-        rank = _cumulative_truncation_rank(singular_values, threshold, squared=True)
     else:
-        raise ValueError(f"unsupported SVD truncation criterion: {criterion}")
+        rank = _cumulative_truncation_rank(
+            singular_values, threshold, squared=(criterion == "energy")
+        )
 
     if max_rank is not None:
         rank = min(rank, max_rank)

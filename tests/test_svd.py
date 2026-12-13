@@ -20,6 +20,8 @@ def matrix_with_singular_values(sigma: list[float], n_cols: int = 8) -> np.ndarr
         ("absolute", None, 4),
         ("relative", 0.1, 2),
         ("relative", None, 4),
+        ("cumulative", None, 4),
+        ("energy", None, 4),
     ],
 )
 def test_trunc_svd_rank(criterion: str, threshold: float | None, expected_rank: int) -> None:
@@ -39,6 +41,12 @@ def test_trunc_svd_zero_threshold_discards_only_exact_zeros(criterion: str) -> N
     assert s.size == 2
     assert np.allclose((u * s) @ vt, np.diag([3.0, 1.0e-14, 0.0]), rtol=0.0, atol=1.0e-15)
     assert trunc_svd(np.diag([3.0, 1.0e-14, 0.0]), criterion=criterion, threshold=None)[1].size == 3
+
+
+@pytest.mark.parametrize("threshold", [None, 0.1])
+def test_trunc_svd_rejects_unknown_criterion(threshold: float | None) -> None:
+    with pytest.raises(ValueError, match="unsupported SVD truncation criterion"):
+        trunc_svd(np.eye(3), criterion="unknown", threshold=threshold)
 
 
 @pytest.mark.parametrize("criterion", ["cumulative", "energy"])
