@@ -86,6 +86,8 @@ class BaseMonomials(BaseDict):
         """
         PsiX = check_array(PsiX)
         indices = np.where((self.degree_list_.sum(axis=1) == 1) & (self.degree_list_.max(axis=1) == 1))[0]
+        # KRON_LEFT lists the last variable first, so sort by the variable index.
+        indices = indices[np.argsort(self.degree_list_[indices].argmax(axis=1))]
         return PsiX[:, indices]
 
     def diff(self, X: np.ndarray) -> np.ndarray:
@@ -108,7 +110,7 @@ class BaseMonomials(BaseDict):
         P_diff = np.maximum(P_diff, 0)
         terms = X[:, np.newaxis, np.newaxis, :] ** np.maximum(P_diff[np.newaxis, ...], 0)
         diff_monomials = np.prod(terms, axis=-1)
-        coeffs = self.degree_list_.sum(axis=1)
+        coeffs = self.degree_list_[np.newaxis, :, :]
         J = coeffs * diff_monomials * (coeffs > 0)
         return J
 
