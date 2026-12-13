@@ -3,11 +3,36 @@
 from typing import Literal
 
 import numpy as np
+import numpy.typing as npt
 from scipy import linalg
 
 from ._common import is_close_float
 
-SVDTruncationCriterion = Literal["none", "relative", "cumulative", "energy"]
+SVDTruncationCriterion = Literal[
+    "none", "relative", "absolute", "cumulative", "energy", "numerical_rank"
+]
+
+
+def _numerical_rank_rtol(size: int, dtype: npt.DTypeLike = np.float64) -> float:
+    """丸め誤差と区別できない特異値を判定する相対閾値を返す。
+
+    最大特異値に対する比がこの値以下の特異値は、実質 0 とみなせる。SVD の丸め誤差が
+    行列の大きさとともに増えることを見込んだ値で、``numpy.linalg.matrix_rank`` の
+    既定の閾値と同じ。
+
+    Parameters
+    ----------
+    size : int
+        SVD した行列の行数と列数の大きい方。
+    dtype : DTypeLike, optional
+        特異値の dtype。
+
+    Returns
+    -------
+    float
+        ``size`` と計算機イプシロンの積。
+    """
+    return float(size * np.finfo(dtype).eps)
 
 
 def trunc_svd(
@@ -27,11 +52,20 @@ def trunc_svd(
     matrix : np.ndarray
         SVD を計算する 2 次元配列。
     criterion : SVDTruncationCriterion, optional
-        打ち切り基準。``"relative"`` は最大特異値に対する相対値、
-        ``"cumulative"`` は特異値の累積和、``"energy"`` は特異値二乗の
-        累積和に基づいて rank を決める。
+        打ち切り基準。残す特異値は次のとおり。
+
+        - ``"none"``: すべて。
+        - ``"relative"``: 最大特異値に対する比が ``threshold`` より大きいもの。
+        - ``"absolute"``: ``threshold`` より大きいもの。
+        - ``"cumulative"``: 累積和の割合が ``threshold`` を超えるところまで。
+        - ``"energy"``: 二乗の累積和の割合が ``threshold`` を超えるところまで。
+        - ``"numerical_rank"``: 丸め誤差と区別できない実質 0 のものを除く
+          すべて。最大特異値に対する比が「行数と列数の大きい方 × 計算機
+          イプシロン」以下のものを除く(``numpy.linalg.matrix_rank`` の既定の
+          基準と同じ)。
     threshold : float or None, optional
         打ち切り閾値。``None`` の場合は基準による打ち切りを行わない。
+        閾値を使わない ``"none"`` と ``"numerical_rank"`` では指定できない。
     max_rank : int or None, optional
         rank の上限。``None`` の場合は上限なし。
     full_matrices : bool, optional
@@ -49,8 +83,12 @@ def trunc_svd(
     Raises
     ------
     ValueError
-        入力が 2 次元でない、空行列である、基準が不正、または
-        相対打ち切りで閾値が負か最大特異値が 0 に近い場合。
+        入力が 2 次元でない、空行列である、または基準が不正な場合。
+        ``"none"`` と ``"numerical_rank"`` で閾値を指定した場合。
+        ``"relative"`` と ``"absolute"`` で閾値が負の場合。
+        ``"relative"`` で最大特異値が 0 に近い、``"absolute"`` ですべての
+        特異値が閾値以下、または ``"numerical_rank"`` ですべての特異値が
+        0 の場合。
     """
     array = np.asarray(matrix)
     if array.ndim != 2:
@@ -59,6 +97,8 @@ def trunc_svd(
     n_rows, n_cols = array.shape
     if n_rows == 0 or n_cols == 0:
         raise ValueError("SVD requires a non-empty matrix.")
+    if criterion in ("none", "numerical_rank") and threshold is not None:
+        raise ValueError(f'threshold is not used with criterion="{criterion}"')
 
     u, s, vt = linalg.svd(
         array,
@@ -71,6 +111,7 @@ def trunc_svd(
         criterion=criterion,
         threshold=threshold,
         max_rank=max_rank,
+        matrix_size=max(n_rows, n_cols),
     )
     return u[:, :rank], s[:rank], vt[:rank, :]
 
@@ -162,6 +203,75 @@ def _relative_truncation_rank(
     return int(np.count_nonzero((singular_values / sigma0) > threshold))
 
 
+def _absolute_truncation_rank(
+    singular_values: np.ndarray,
+    threshold: float | None,
+) -> int:
+    """特異値そのものの値に対する閾値で残す rank を返す。
+
+    Parameters
+    ----------
+    singular_values : np.ndarray
+        特異値の 1 次元配列。
+    threshold : float or None
+        閾値。これより大きい特異値を残す。``None`` なら全 rank を残す。
+
+    Returns
+    -------
+    int
+        残す rank。
+
+    Raises
+    ------
+    ValueError
+        特異値が空、``threshold`` が負、またはすべての特異値が
+        ``threshold`` 以下の場合。
+    """
+    if singular_values.size == 0:
+        raise ValueError("singular_values must be non-empty.")
+    if threshold is None:
+        return singular_values.size
+    if threshold < 0.0:
+        raise ValueError(f"threshold must be non-negative, got {threshold}")
+
+    rank = int(np.count_nonzero(singular_values > threshold))
+    if rank == 0:
+        raise ValueError(
+            f"All singular values are less than or equal to the threshold {threshold}."
+        )
+    return rank
+
+
+def _numerical_rank(singular_values: np.ndarray, matrix_size: int) -> int:
+    """丸め誤差と区別できない実質 0 の特異値を除いた rank を返す。
+
+    Parameters
+    ----------
+    singular_values : np.ndarray
+        特異値の 1 次元配列。
+    matrix_size : int
+        SVD した行列の行数と列数の大きい方。
+
+    Returns
+    -------
+    int
+        残す rank。
+
+    Raises
+    ------
+    ValueError
+        特異値が空、またはすべて 0 の場合。
+    """
+    if singular_values.size == 0:
+        raise ValueError("singular_values must be non-empty.")
+
+    threshold = singular_values[0] * _numerical_rank_rtol(matrix_size, singular_values.dtype)
+    rank = int(np.count_nonzero(singular_values > threshold))
+    if rank == 0:
+        raise ValueError("All singular values are zero.")
+    return rank
+
+
 def _cumulative_truncation_rank(
     singular_values: np.ndarray,
     threshold: float | None,
@@ -212,6 +322,7 @@ def _truncation_rank(
     criterion: SVDTruncationCriterion,
     threshold: float | None,
     max_rank: int | None,
+    matrix_size: int,
 ) -> int:
     """指定条件から最終的に残す rank を返す。
 
@@ -225,6 +336,8 @@ def _truncation_rank(
         打ち切り閾値。
     max_rank : int or None
         rank の上限。
+    matrix_size : int
+        SVD した行列の行数と列数の大きい方。
 
     Returns
     -------
@@ -243,6 +356,10 @@ def _truncation_rank(
         rank = singular_values.size
     elif criterion == "relative":
         rank = _relative_truncation_rank(singular_values, threshold)
+    elif criterion == "absolute":
+        rank = _absolute_truncation_rank(singular_values, threshold)
+    elif criterion == "numerical_rank":
+        rank = _numerical_rank(singular_values, matrix_size)
     elif criterion == "cumulative":
         rank = _cumulative_truncation_rank(singular_values, threshold, squared=False)
     elif criterion == "energy":
