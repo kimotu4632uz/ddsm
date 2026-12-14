@@ -7,8 +7,10 @@ import numpy as np
 import numpy.typing as npt
 from scipy import linalg
 
+__all__ = ["SVDTruncationCriterion", "trunc_svd", "truncated_pinv_values", "validate_trunc_svd_params"]
+
 SVDTruncationCriterion = Literal[
-    "none", "relative", "absolute", "cumulative", "energy", "frobenius", "numerical_rank"
+    "none", "relative", "absolute", "cumulative", "energy", "frobenius", "frobenius_absolute", "numerical_rank"
 ]
 
 
@@ -34,6 +36,16 @@ def _numerical_rank_rtol(size: int, dtype: npt.DTypeLike = np.float64) -> float:
     return float(size * np.finfo(dtype).eps)
 
 
+def _validate_nonnegative_tol(value: float | None, name: str) -> float | None:
+    """省略可能な許容誤差を有限かつ非負の float に変換する。"""
+    if value is None:
+        return None
+    tol = float(value)
+    if not np.isfinite(tol) or tol < 0:
+        raise ValueError(f"{name} must be non-negative and finite, got {value}")
+    return tol
+
+
 def _validate_threshold(criterion: SVDTruncationCriterion, threshold: float | None) -> None:
     """打ち切り閾値が基準に対して有効な値かを検証する。
 
@@ -53,18 +65,17 @@ def _validate_threshold(criterion: SVDTruncationCriterion, threshold: float | No
         return
     if criterion in ("none", "numerical_rank"):
         raise ValueError(f'threshold is not used with criterion="{criterion}"')
-    if not np.isfinite(threshold) or threshold < 0.0:
-        raise ValueError(f"threshold must be finite and non-negative, got {threshold}")
+    _validate_nonnegative_tol(threshold, "threshold")
     if criterion == "relative" and threshold >= 1.0:
         raise ValueError(f'threshold must be less than 1 for criterion="relative", got {threshold}')
     if criterion in ("cumulative", "energy", "frobenius") and threshold > 1.0:
         raise ValueError(f'threshold must be at most 1 for criterion="{criterion}", got {threshold}')
 
 
-def _validate_positive_integer(value: int | None, name: str) -> None:
+def _validate_positive_integer(value: int | None, name: str) -> int | None:
     """省略可能なサイズまたはランクが正の整数か検証する。"""
     if value is None:
-        return
+        return None
     message = f"{name} must be a positive integer or None, got {value}"
     if isinstance(value, (bool, np.bool_)):
         raise ValueError(message)
@@ -74,6 +85,24 @@ def _validate_positive_integer(value: int | None, name: str) -> None:
         raise ValueError(message) from exc
     if size < 1:
         raise ValueError(message)
+    return size
+
+
+def validate_trunc_svd_params(
+    *,
+    criterion: SVDTruncationCriterion = "none",
+    threshold: float | None = None,
+    max_rank: int | None = None,
+) -> None:
+    """行列を作る前に trunc_svd と同じ条件で打ち切り設定を検証する。
+
+    基準と閾値の組み合わせやランク上限が不正なら ValueError を送出する。
+    行列の形状や特異値に依存する検証は trunc_svd で行う。
+    """
+    if criterion not in get_args(SVDTruncationCriterion):
+        raise ValueError(f"unsupported SVD truncation criterion: {criterion}")
+    _validate_threshold(criterion, threshold)
+    _validate_positive_integer(max_rank, "max_rank")
 
 
 def trunc_svd(
@@ -102,14 +131,16 @@ def trunc_svd(
         - ``"energy"``: 二乗の累積和の割合が ``threshold`` を超えるところまで。
         - ``"frobenius"``: 相対 Frobenius 誤差が ``threshold`` 以下となる最小の
           ランク（最低 1）。``max_rank`` でさらに制限すると許容誤差を超える場合がある。
+        - ``"frobenius_absolute"``: 捨てる特異値の二乗和の平方根が ``threshold``
+          以下となる最小ランク（最低 1）。行列全体のノルムで正規化しない。
         - ``"numerical_rank"``: 丸め誤差と区別できない実質 0 のものを除く
           すべて。最大特異値に対する比が「行数と列数の大きい方 × 計算機
           イプシロン」以下のものを除く(``numpy.linalg.matrix_rank`` の既定の
           基準と同じ)。
     threshold : float or None, optional
         打ち切り閾値。``None`` の場合は基準による打ち切りを行わない。
-        指定できる範囲は、``"relative"`` では 0 以上 1 未満、``"absolute"`` では
-        0 以上、``"cumulative"``、``"energy"``、
+        指定できる範囲は、``"relative"`` では 0 以上 1 未満、``"absolute"`` と
+        ``"frobenius_absolute"`` では 0 以上、``"cumulative"``、``"energy"``、
         ``"frobenius"`` では 0 以上 1 以下。閾値を
         使わない ``"none"`` と ``"numerical_rank"`` では指定できない。
     max_rank : int or None, optional
@@ -141,10 +172,7 @@ def trunc_svd(
     n_rows, n_cols = array.shape
     if n_rows == 0 or n_cols == 0:
         raise ValueError("SVD requires a non-empty matrix.")
-    if criterion not in get_args(SVDTruncationCriterion):
-        raise ValueError(f"unsupported SVD truncation criterion: {criterion}")
-    _validate_threshold(criterion, threshold)
-    _validate_positive_integer(max_rank, "max_rank")
+    validate_trunc_svd_params(criterion=criterion, threshold=threshold, max_rank=max_rank)
 
     u, s, vt = linalg.svd(
         array,
@@ -196,9 +224,8 @@ def truncated_pinv_values(
     if values.ndim != 1:
         raise ValueError(f"singular_values must be 1D, got shape {values.shape}")
 
-    _validate_positive_integer(matrix_size, "matrix_size")
-    if pinv_tol is not None and (not np.isfinite(pinv_tol) or pinv_tol < 0):
-        raise ValueError("pinv_tol must be finite and non-negative")
+    matrix_size = _validate_positive_integer(matrix_size, "matrix_size")
+    pinv_tol = _validate_nonnegative_tol(pinv_tol, "pinv_tol")
 
     inv = np.zeros(values.shape, dtype=np.result_type(values, np.float64))
     if values.size == 0:
@@ -360,11 +387,14 @@ def _cumulative_truncation_rank(
     return int(indices[0] + 1)
 
 
-def _frobenius_truncation_rank(singular_values: np.ndarray, threshold: float) -> int:
-    """捨てる特異値のノルムが全体の threshold 倍以下になる最小ランクを返す。"""
+def _frobenius_truncation_rank(
+    singular_values: np.ndarray, threshold: float, *, relative: bool
+) -> int:
+    """相対または絶対 Frobenius 誤差を満たす最小ランクを求める。"""
     # 小さな許容誤差でも桁落ちしないよう、末尾から直接ノルムを求める。
-    tails = np.hypot.accumulate(singular_values[::-1])
-    return max(1, int(np.count_nonzero(tails > threshold * tails[-1])))
+    tails = np.hypot.accumulate(singular_values[::-1], dtype=np.result_type(singular_values, np.float64))
+    delta = threshold * tails[-1] if relative else threshold
+    return max(1, int(np.count_nonzero(tails > delta)))
 
 
 def _truncation_rank(
@@ -407,8 +437,8 @@ def _truncation_rank(
         rank = _numerical_rank(singular_values, matrix_size)
     elif criterion == "none" or threshold is None:
         rank = singular_values.size
-    elif criterion == "frobenius":
-        rank = _frobenius_truncation_rank(singular_values, threshold)
+    elif criterion in ("frobenius", "frobenius_absolute"):
+        rank = _frobenius_truncation_rank(singular_values, threshold, relative=criterion == "frobenius")
     elif criterion == "relative":
         rank = _relative_truncation_rank(singular_values, threshold)
     elif criterion == "absolute":
@@ -419,5 +449,5 @@ def _truncation_rank(
         )
 
     if max_rank is not None:
-        rank = min(rank, max_rank)
+        rank = min(rank, index(max_rank))
     return rank

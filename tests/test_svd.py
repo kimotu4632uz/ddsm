@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from ddsm.utils.svd import trunc_svd, truncated_pinv_values
+from ddsm.utils.svd import trunc_svd, truncated_pinv_values, validate_trunc_svd_params
 
 
 def matrix_with_singular_values(sigma: list[float], n_cols: int = 8) -> np.ndarray:
@@ -204,3 +204,45 @@ def test_invalid_pinv_tol(tol):
 def test_invalid_matrix_size(size):
     with pytest.raises(ValueError, match="matrix_size"):
         truncated_pinv_values(np.array([1.]), None, matrix_size=size)
+
+
+@pytest.mark.parametrize("scale, rank", [(1., 2), (2., 3)])
+def test_absolute_frobenius_error_uses_tail_norm(scale, rank):
+    # A unit error allows one 0.8 singular value to be dropped, but not both.
+    s = scale * np.array([5., 0.8, 0.8])
+    u, kept, vt = trunc_svd(np.diag(s), criterion="frobenius_absolute", threshold=1.)
+    assert len(kept) == rank
+    assert np.linalg.norm(np.diag(s) - (u * kept) @ vt) <= 1.
+
+
+def test_absolute_frobenius_error_accepts_large_threshold_and_rank_cap():
+    x = np.diag([4., 3., 0.])
+    assert trunc_svd(x, criterion="frobenius_absolute", threshold=3.)[1].size == 1
+    assert trunc_svd(x, criterion="frobenius_absolute", threshold=0., max_rank=1)[1].size == 1
+    assert trunc_svd(x, criterion="frobenius_absolute")[1].size == 3
+
+
+@pytest.mark.parametrize("criterion, threshold, max_rank", [
+    ("unknown", None, None), ("none", 0., None), ("relative", 1., None),
+    ("cumulative", 1.1, None), ("frobenius", np.nan, None),
+    ("frobenius_absolute", -1., None), ("numerical_rank", None, True),
+])
+def test_validate_trunc_svd_params_matches_trunc_svd(criterion, threshold, max_rank):
+    params = dict(criterion=criterion, threshold=threshold, max_rank=max_rank)
+    with pytest.raises(ValueError) as error:
+        validate_trunc_svd_params(**params)
+    with pytest.raises(ValueError) as svd_error:
+        trunc_svd(np.eye(2), **params)
+    assert str(error.value) == str(svd_error.value)
+
+
+def test_validate_trunc_svd_params_without_matrix():
+    validate_trunc_svd_params()
+    validate_trunc_svd_params(criterion="frobenius", threshold=1., max_rank=np.int64(2))
+    validate_trunc_svd_params(criterion="frobenius_absolute", threshold=2.)
+
+
+@pytest.mark.parametrize("delta, rank", [(0., 3), (1., 2), (np.sqrt(5.), 1), (100., 1)])
+def test_absolute_frobenius_keeps_smallest_rank_within_delta(delta, rank):
+    _, s, _ = trunc_svd(np.diag([3., 2., 1.]), criterion="frobenius_absolute", threshold=delta)
+    assert len(s) == rank
