@@ -117,3 +117,10 @@ def test_svd_uses_only_the_selected_criterion(criterion, rank):
     model = SVDEDMD(**LINEAR, criterion=criterion, threshold=0.1).fit(x, x)
     np.testing.assert_array_equal(x, original)
     np.testing.assert_allclose(model.left_K, np.diag([1.] * rank + [0.] * (4 - rank)))
+
+
+@pytest.mark.parametrize("rho", [None, 0.95])
+def test_forgetting_weights_preserves_float32(rho):
+    weights = forgetting_weights(6, rho, n_init=2, dtype=np.float32)
+    assert weights.dtype == np.float32
+    np.testing.assert_allclose(weights, forgetting_weights(6, rho, n_init=2), rtol=1e-6)
