@@ -12,14 +12,36 @@ from ._edmd import PsiXDict, PsiYDict, _BaseEDMD, _apply_sample_weight
 class SVDEDMD(_BaseEDMD[PsiXDict, PsiYDict]):
     """Batch EDMD using separate SVDs of the weighted snapshot matrices.
 
-    The input and output dictionary arguments follow EDMD. Both decompositions
-    use the same criterion and threshold as ddsm.utils.svd.trunc_svd.
-    The default "none" keeps all components. Use "frobenius" for a relative
-    error bound or "relative" for a cutoff relative to the largest singular value.
+    Parameters
+    ----------
+    psix_cls : type[BaseDict], default=IdentityDict
+        Dictionary class for the input states.
+    psix_kwargs : dict, optional
+        Keyword arguments passed to ``psix_cls``.
+    psiy_cls : type[BaseDict], default=IdentityDict
+        Dictionary class for the output states.
+    psiy_kwargs : dict, optional
+        Keyword arguments passed to ``psiy_cls``.
+    criterion : SVDTruncationCriterion, default="none"
+        Truncation criterion passed to ``trunc_svd`` for both matrices.
+        Use ``"frobenius"`` for a relative Frobenius error bound or
+        ``"relative"`` for a cutoff relative to the largest singular value.
+    threshold : float, optional
+        Threshold for the selected criterion. Omit for ``"none"`` and
+        ``"numerical_rank"``.
+    pinv_rtol : float, optional
+        Discard input singular values at or below ``pinv_rtol * s_max``
+        when computing the pseudoinverse. None uses the numerical rank
+        tolerance. Zero keeps all positive singular values.
 
-    pinv_rtol discards input singular values at or below pinv_rtol * s_max.
-    None uses numerical rank and zero retains all positive singular values.
-    For Ridge regression, use EDMD(reg="ridge").
+    Attributes
+    ----------
+    K_ : ndarray of shape (n_psix, n_psiy)
+        Estimated Koopman operator in the lifted coordinates.
+
+    Notes
+    -----
+    For ridge regression, use ``EDMD(reg="ridge")``.
     """
 
     def __init__(
@@ -38,7 +60,23 @@ class SVDEDMD(_BaseEDMD[PsiXDict, PsiYDict]):
         self.pinv_rtol = pinv_rtol
 
     def fit(self, X: np.ndarray, y: np.ndarray, sample_weight: np.ndarray | None = None) -> Self:
-        """Fit snapshot pairs with optional nonnegative loss weights of shape (n_samples,)."""
+        """Estimate the Koopman operator from snapshot pairs.
+
+        Parameters
+        ----------
+        X : ndarray of shape (n_samples, n_features)
+            Input states.
+        y : ndarray of shape (n_samples, n_outputs)
+            Corresponding output states.
+        sample_weight : ndarray of shape (n_samples,), optional
+            Nonnegative loss weights. The square root of each weight scales
+            both lifted snapshots after fitting the dictionaries.
+
+        Returns
+        -------
+        SVDEDMD
+            The fitted instance.
+        """
         if self.pinv_rtol is not None and (not np.isfinite(self.pinv_rtol) or self.pinv_rtol < 0):
             raise ValueError("pinv_rtol must be finite and non-negative")
 

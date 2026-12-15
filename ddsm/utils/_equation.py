@@ -7,8 +7,14 @@ from ..dicts.monomials import MonomialsDict
 
 
 class Equation(object):
-    """
-    A container for the symbolic drift and diffusion terms of a system.
+    """A container for the symbolic drift and diffusion terms of a system.
+
+    Parameters
+    ----------
+    drift : sympy.Matrix
+        Symbolic drift terms.
+    diff : sympy.Matrix or None
+        Symbolic diffusion terms. Pass None for a deterministic system.
 
     Attributes
     ----------

@@ -9,23 +9,33 @@ import numpy.typing as npt
 def forgetting_weights(
     n_samples: int, rho: float | None, n_init: int = 0, *, dtype: npt.DTypeLike = np.float64
 ) -> np.ndarray:
-    """データ行列の各列に掛かる重みを返す(列の重みで表した忘却係数 ``rho``)。
+    """データ行列の各列に掛ける指数忘却の重みを返す。
 
-    ``i`` 番目の列には ``rho ** (n_samples - 1 - i)`` が掛かる。初期化バッチを
-    等重みで入れた場合は、その後の更新回数ぶんだけ減衰するので、先頭 ``n_init``
-    列の重みは ``rho ** (n_samples - n_init)`` になる。
+    Parameters
+    ----------
+    n_samples : int
+        ストリーム全体のサンプル数。
+    rho : float or None
+        1 ステップあたりの忘却係数。0 以上 1 以下で指定する。None の場合は等重み。
+    n_init : int, default=0
+        等重みで初期化した先頭のサンプル数。0 以上 ``n_samples`` 以下で指定する。
+    dtype : dtype-like, default=np.float64
+        重みの計算に用いる浮動小数点型。
 
-    EDMD.fit と SVDEDMD.fit の sample_weight には戻り値の二乗を渡す。
-    SVDOnlineEDMD は列の重み rho、OnlineEDMD は二乗誤差の重み rho**2 を使う。
+    Returns
+    -------
+    weights : ndarray of shape (n_samples,)
+        サンプル順に並べた列の重み。
 
-    Args:
-        n_samples: ストリーム全体のサンプル数。
-        rho: 列に掛かる忘却係数。``None`` の場合は等重み。
-        n_init: 等重みで初期化したサンプル数。0 なら全列に減衰を掛ける。
-        dtype: 重みの計算に使う浮動小数点型。
+    Notes
+    -----
+    先頭の ``n_init`` 列には一律に ``rho ** (n_samples - n_init)`` を掛ける。
+    それ以降の列の重みは、0 始まりの列番号 i に対して
+    ``rho ** (n_samples - 1 - i)`` となる。
 
-    Returns:
-        shape ``(n_samples,)`` の重み。
+    ``EDMD.fit`` と ``SVDEDMD.fit`` の ``sample_weight`` には戻り値の二乗を渡す。
+    ``SVDOnlineEDMD`` は列の重み ``rho``、``OnlineEDMD`` は二乗誤差の重み
+    ``rho**2`` を使う。
     """
     if not 0 <= n_init <= n_samples:
         raise ValueError("expected 0 <= n_init <= n_samples")

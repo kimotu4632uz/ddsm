@@ -20,7 +20,7 @@ class Trajectory:
     initial_state : np.ndarray
         初期状態。
     values : np.ndarray
-        観測時刻ごとの状態。形状は ``(dim, n_obs)``。
+        観測時刻ごとの状態。形状は ``(n_obs, dim)``。
 
     Raises
     ------
@@ -60,6 +60,13 @@ class Trajectory:
         return self.initial_state.size
 
     def save(self, path: str) -> None:
+        """軌道と時間グリッドの設定を圧縮 NPZ 形式で保存する。
+
+        Parameters
+        ----------
+        path : str
+            保存先のファイル名。末尾が ``.npz`` でなければ自動で付加される。
+        """
         np.savez_compressed(
             path,
             values=self.values,
@@ -71,6 +78,18 @@ class Trajectory:
 
     @classmethod
     def load(cls, path: str) -> Trajectory:
+        """保存済みの軌道を読み込む。
+
+        Parameters
+        ----------
+        path : str
+            ``save`` で作成した NPZ ファイルのパス。
+
+        Returns
+        -------
+        Trajectory
+            時間グリッド、初期状態、観測時刻ごとの状態を復元した軌道。
+        """
         data = np.load(path)
         time_grid = TimeGrid(
             dt=float(data['dt']),
@@ -110,11 +129,13 @@ def solve_ode(
         相対許容誤差。
     atol : float, optional
         絶対許容誤差。
+    **kwargs : dict
+        ``scipy.integrate.solve_ivp`` に渡す追加のキーワード引数。
 
     Returns
     -------
     Trajectory
-        観測時刻ごとの状態を ``(dim, n_obs)`` で持つ軌道。
+        観測時刻ごとの状態を ``(n_obs, dim)`` で持つ軌道。
 
     Raises
     ------

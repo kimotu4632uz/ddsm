@@ -32,17 +32,19 @@ class IdentityScaler(BaseEstimator, TransformerMixin):
         return self
 
     def transform(self, X: np.ndarray, y: object = None) -> np.ndarray:
-        """データにスケーリング係数を掛ける。
+        """入力データをそのまま返す。
 
         Parameters
         ----------
         X : array-like of shape (n_samples, n_features)
-            スケーリングするデータ。
+            入力データ。
+        y : Ignored
+            sklearn API との互換性のために受け取り、使用しない。
 
         Returns
         -------
         np.ndarray
-            スケーリング後のデータ。
+            入力と同じ配列。
         """
 
         return X

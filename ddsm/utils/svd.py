@@ -94,10 +94,25 @@ def validate_trunc_svd_params(
     threshold: float | None = None,
     max_rank: int | None = None,
 ) -> None:
-    """行列を作る前に trunc_svd と同じ条件で打ち切り設定を検証する。
+    """行列を作る前に ``trunc_svd`` の打ち切り設定を検証する。
 
-    基準と閾値の組み合わせやランク上限が不正なら ValueError を送出する。
-    行列の形状や特異値に依存する検証は trunc_svd で行う。
+    Parameters
+    ----------
+    criterion : SVDTruncationCriterion, default="none"
+        特異値の打ち切り基準。
+    threshold : float, optional
+        基準に応じた閾値。``"none"`` と ``"numerical_rank"`` では指定しない。
+    max_rank : int, optional
+        保持する特異値の個数の上限。正の整数を指定する。
+
+    Raises
+    ------
+    ValueError
+        基準と閾値の組み合わせやランク上限が不正な場合。
+
+    Notes
+    -----
+    行列の形状や特異値に依存する検証は ``trunc_svd`` で行う。
     """
     if criterion not in get_args(SVDTruncationCriterion):
         raise ValueError(f"unsupported SVD truncation criterion: {criterion}")
