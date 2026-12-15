@@ -25,6 +25,7 @@ This library provides tools for modeling and analyzing dynamical systems using d
     - [gEDMD](#gedmd)
     - [SINDy](#sindy)
   - [Utilities](#utilities)
+    - [OnlineSVD / WindowedSVD](#onlinesvd--windowedsvd)
     - [ddsm.utils.generator\_to\_eq](#ddsmutilsgenerator_to_eq)
 - [References](#references)
 - [Open Source Software](#open-source-software)
@@ -161,12 +162,56 @@ L = estimator.right_L
 
 ### Utilities
 
-`DDSM` also provides the following utility functions:
+For more examples of DDSM utilities, see the [samples](./samples) directory.
 
-- [`ddsm.utils.generator_to_eq`](#ddsmutilsgenerator_to_eq): Convert a generator matrix to a system of equations.
+#### OnlineSVD / WindowedSVD
 
-> [!NOTE]
-> For more details on how to use the utility functions, please refer to the [samples](./samples) directory.
+Each column is one sample. Both classes represent a real matrix as
+`(U * s) @ V.T`. The options `criterion`, `threshold` and `max_rank` apply to
+each local SVD. Use `expand_basis=False` to project updates onto the existing
+left singular subspace. Otherwise, `residual_tol` controls which new directions
+enter the basis before truncation.
+
+```python
+import numpy as np
+from ddsm.utils import OnlineSVD, WindowedSVD
+
+A = np.random.default_rng(0).normal(size=(5, 12))
+online = OnlineSVD(rho=0.99, criterion="relative", threshold=1e-8, store_v=False)
+online.initialize(A[:, :4])
+u_small, vt_small = online.append(A[:, 4])
+
+window = WindowedSVD(window_size=4, refresh_step=8)
+window.initialize(A[:, :4])
+window.append(A[:, 4])                    # Replace the oldest sample
+window.replace_column(index=2, x=A[:, 5])  # Edit a physical slot without advancing
+ordered = window.reconstruct()[:, window.chronological_indices()]
+```
+
+`OnlineSVD` multiplies previous columns by `rho` for each new sample
+(`0 < rho <= 1`, default `1.0`). Both initialization methods preserve the
+supplied weights. Even the first block passed to `append` is weighted in
+column order. Each block uses one SVD, so truncation can differ from sequential
+updates.
+
+`OnlineSVD.append` accepts a column or a block and returns the small SVD factors
+even when `store_v=False`. With `store_v=True`, the updated right factor is
+`block_diag(V_old, I) @ vt_small.T`. Use `initialize_from_svd(U, s, V)` to
+start from known factors, or supply `n_samples` when omitting `V`.
+
+`WindowedSVD` requires a complete window before the first update. Pass exactly
+`window_size` columns in chronological order to `initialize`, or call
+`initialize_from_svd(U, s, V)` with `window_size` rows in `V`. The latter stores
+the reconstructed matrix. Each `append(x)` replaces the oldest column and
+advances the cursor. The window always retains `V` and uses no forgetting.
+For truncated decompositions, `revise_old_column="stored"` subtracts the saved
+column during replacement and `"svd"` subtracts its current approximation.
+Call `refresh()` to recompute the decomposition from the stored window.
+
+Both classes require new columns and the input dimension of `apply_left_transform(R)`
+to match the current row count. Call `expand_rows(new_dim)` first to zero-pad
+past columns to a larger row count. This preserves the singular values and
+right singular vectors, and also pads the stored matrix in `WindowedSVD`.
 
 #### ddsm.utils.generator_to_eq
 
