@@ -13,11 +13,11 @@ from scipy.linalg import norm, qr
 from .svd import (
     SVDTruncationCriterion,
     _numerical_rank_rtol,
-    _validate_nonnegative_tol,
     _validate_positive_integer,
     trunc_svd,
     validate_trunc_svd_params,
 )
+from .validation import validate_nonnegative_tol
 from .weights import forgetting_weights
 
 __all__ = ["OnlineSVD", "WindowedSVD"]
@@ -61,7 +61,7 @@ class _BaseOnlineSVD:
         if not isinstance(expand_basis, (bool, np.bool_)):
             raise TypeError("expand_basis must be boolean")
         self.expand_basis = expand_basis
-        self.residual_tol = _validate_nonnegative_tol(residual_tol, "residual_tol")
+        self.residual_tol = validate_nonnegative_tol(residual_tol, "residual_tol")
         self.dtype = np.dtype(dtype)
         if self.dtype not in (np.dtype(np.float32), np.dtype(np.float64)):
             raise ValueError("dtype must be float32 or float64")

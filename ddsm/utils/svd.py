@@ -7,6 +7,8 @@ import numpy as np
 import numpy.typing as npt
 from scipy import linalg
 
+from .validation import validate_nonnegative_tol
+
 __all__ = ["SVDTruncationCriterion", "trunc_svd", "truncated_pinv_values", "validate_trunc_svd_params"]
 
 SVDTruncationCriterion = Literal[
@@ -36,16 +38,6 @@ def _numerical_rank_rtol(size: int, dtype: npt.DTypeLike = np.float64) -> float:
     return float(size * np.finfo(dtype).eps)
 
 
-def _validate_nonnegative_tol(value: float | None, name: str) -> float | None:
-    """省略可能な許容誤差を有限かつ非負の float に変換する。"""
-    if value is None:
-        return None
-    tol = float(value)
-    if not np.isfinite(tol) or tol < 0:
-        raise ValueError(f"{name} must be non-negative and finite, got {value}")
-    return tol
-
-
 def _validate_threshold(criterion: SVDTruncationCriterion, threshold: float | None) -> None:
     """打ち切り閾値が基準に対して有効な値かを検証する。
 
@@ -65,7 +57,7 @@ def _validate_threshold(criterion: SVDTruncationCriterion, threshold: float | No
         return
     if criterion in ("none", "numerical_rank"):
         raise ValueError(f'threshold is not used with criterion="{criterion}"')
-    _validate_nonnegative_tol(threshold, "threshold")
+    validate_nonnegative_tol(threshold, "threshold")
     if criterion == "relative" and threshold >= 1.0:
         raise ValueError(f'threshold must be less than 1 for criterion="relative", got {threshold}')
     if criterion in ("cumulative", "energy", "frobenius") and threshold > 1.0:
@@ -240,7 +232,7 @@ def truncated_pinv_values(
         raise ValueError(f"singular_values must be 1D, got shape {values.shape}")
 
     matrix_size = _validate_positive_integer(matrix_size, "matrix_size")
-    pinv_tol = _validate_nonnegative_tol(pinv_tol, "pinv_tol")
+    pinv_tol = validate_nonnegative_tol(pinv_tol, "pinv_tol")
 
     inv = np.zeros(values.shape, dtype=np.result_type(values, np.float64))
     if values.size == 0:
