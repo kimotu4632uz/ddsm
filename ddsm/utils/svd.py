@@ -9,7 +9,12 @@ from scipy import linalg
 
 from .validation import validate_nonnegative_tol
 
-__all__ = ["SVDTruncationCriterion", "trunc_svd", "truncated_pinv_values", "validate_trunc_svd_params"]
+__all__ = [
+    "SVDTruncationCriterion", "SVDInverseMethod", "trunc_svd",
+    "regularized_pinv_values", "validate_trunc_svd_params", "validate_pinv_params",
+]
+
+SVDInverseMethod = Literal["none", "numerical_rank", "absolute", "relative", "ridge"]
 
 SVDTruncationCriterion = Literal[
     "none", "relative", "absolute", "cumulative", "energy", "frobenius", "frobenius_absolute", "numerical_rank"
@@ -197,56 +202,99 @@ def trunc_svd(
     return u[:, :rank], s[:rank], vt[:rank, :]
 
 
-def truncated_pinv_values(
+def validate_pinv_params(
+    *, method: SVDInverseMethod, parameter: float | None = None
+) -> float | None:
+    """擬似逆の計算方法とパラメータの組み合わせを検証する。
+
+    Parameters
+    ----------
+    method : SVDInverseMethod
+        特異値の逆数の計算方法。
+    parameter : float, optional
+        打ち切り閾値または相対リッジ係数。
+
+    Returns
+    -------
+    float or None
+        検証した非負の値。パラメータを使わない方式では None。
+
+    Raises
+    ------
+    ValueError
+        未知の方式、不要な指定、値の不足、負または非有限の値の場合。
+    """
+    if method not in get_args(SVDInverseMethod):
+        raise ValueError(f"unknown pinv method: {method!r}")
+    if method in ("none", "numerical_rank"):
+        if parameter is not None:
+            raise ValueError(f"parameter is not used with method={method!r}")
+        return None
+    if parameter is None:
+        raise ValueError(f"parameter is required with method={method!r}")
+    return validate_nonnegative_tol(parameter, "parameter")
+
+
+def regularized_pinv_values(
     singular_values: np.ndarray,
-    pinv_tol: float | None,
+    *,
+    method: SVDInverseMethod = "numerical_rank",
+    parameter: float | None = None,
     matrix_size: int | None = None,
 ) -> np.ndarray:
-    """特異値の閾値付き逆数を返す。
+    """特異値ごとに擬似逆またはリッジ正則化の係数を返す。
 
     Parameters
     ----------
     singular_values : np.ndarray
         特異値の 1 次元配列。
-    pinv_tol : float or None
-        擬似逆で無視する特異値の閾値(絶対値)。``None`` の場合は、丸め誤差と
-        区別できない実質 0 の特異値だけを無視する。閾値は
-        「最大特異値 × ``matrix_size`` × 計算機イプシロン」。
-    matrix_size : int or None, optional
-        SVD した行列の行数と列数の大きい方。``pinv_tol`` が ``None`` の場合だけ
-        使う。省略時は特異値の個数を使う。
+    method : SVDInverseMethod, default="numerical_rank"
+        "none" は正の特異値をすべて逆数にする。"numerical_rank" は
+        最大特異値 × 行列サイズ × 機械イプシロンを閾値とする。
+        "absolute" は絶対閾値、"relative" は最大特異値に対する相対閾値を使う。
+        "ridge" は sigma / (sigma**2 + lambda**2) を返す。
+    parameter : float, optional
+        "absolute" と "relative" では打ち切り閾値、"ridge" では
+        lambda = parameter * 最大特異値の相対係数。その他の方式では省略する。
+    matrix_size : int, optional
+        行列の行数と列数の大きい方。"numerical_rank" でのみ使用し、
+        省略時は特異値の個数を使う。
 
     Returns
     -------
     np.ndarray
-        閾値以下の成分を 0 にした特異値の逆数。
+        入力と同じ形の係数。ゼロ特異値と閾値以下の成分は 0。
 
     Raises
     ------
     ValueError
-        ``singular_values`` が 1 次元でない場合、または
-        ``pinv_tol`` が非有限値か負、または ``matrix_size`` が正の整数でない場合。
+        特異値が 1 次元でない場合、方式やパラメータが不正な場合、
+        または指定した行列サイズが正の整数でない場合。
     """
     values = np.asarray(singular_values)
     if values.ndim != 1:
         raise ValueError(f"singular_values must be 1D, got shape {values.shape}")
-
     matrix_size = _validate_positive_integer(matrix_size, "matrix_size")
-    pinv_tol = validate_nonnegative_tol(pinv_tol, "pinv_tol")
-
+    parameter = validate_pinv_params(method=method, parameter=parameter)
     inv = np.zeros(values.shape, dtype=np.result_type(values, np.float64))
     if values.size == 0:
         return inv
 
-    if pinv_tol is None:
+    tol = 0.0
+    if method == "numerical_rank":
         dtype = values.dtype if np.issubdtype(values.dtype, np.inexact) else np.float64
         size = values.size if matrix_size is None else matrix_size
         tol = float(np.max(values)) * _numerical_rank_rtol(size, dtype)
-    else:
-        tol = float(pinv_tol)
-    mask = values > tol
+    elif parameter is not None:
+        tol = parameter if method == "absolute" else parameter * float(np.max(values))
+        if method == "ridge":
+            # 二乗によるオーバーフローを避け、ゼロ特異値は 0 のままにする。
+            scale = np.hypot(values.astype(inv.dtype, copy=False), tol)
+            np.divide(values, scale, out=inv, where=scale > 0)
+            np.divide(inv, scale, out=inv, where=scale > 0)
+            return inv
 
-    inv[mask] = 1.0 / values[mask]
+    np.divide(1.0, values, out=inv, where=values > tol)
     return inv
 
 

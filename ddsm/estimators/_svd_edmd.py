@@ -5,7 +5,7 @@ from typing import Any, Self
 import numpy as np
 
 from ..dicts._dicts import IdentityDict
-from ..utils.svd import SVDTruncationCriterion, trunc_svd, truncated_pinv_values
+from ..utils.svd import SVDTruncationCriterion, regularized_pinv_values, trunc_svd
 from ._edmd import PsiXDict, PsiYDict, _BaseEDMD, _apply_sample_weight
 
 
@@ -88,10 +88,10 @@ class SVDEDMD(_BaseEDMD[PsiXDict, PsiYDict]):
         uy, sy, vyh = trunc_svd(
             yw.T, criterion=self.criterion, threshold=self.threshold, overwrite_a=False
         )
-        scale = float(sx[0]) if sx.size else 0.0
-        inverse = truncated_pinv_values(
+        inverse = regularized_pinv_values(
             sx,
-            pinv_tol=None if self.pinv_rtol is None else self.pinv_rtol * scale,
+            method="numerical_rank" if self.pinv_rtol is None else "relative",
+            parameter=self.pinv_rtol,
             matrix_size=max(xw.shape),
         )
         left = (uy * sy) @ (vyh @ vxh.conj().T) @ (inverse[:, None] * ux.conj().T)

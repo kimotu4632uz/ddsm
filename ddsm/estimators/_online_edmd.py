@@ -8,7 +8,7 @@ from sklearn.exceptions import NotFittedError
 from sklearn.utils.validation import validate_data
 
 from ..dicts._dicts import IdentityDict
-from ..utils.svd import SVDTruncationCriterion, trunc_svd, truncated_pinv_values
+from ..utils.svd import SVDTruncationCriterion, regularized_pinv_values, trunc_svd
 from ._edmd import _BaseEDMD, PsiXDict, PsiYDict
 
 
@@ -393,7 +393,7 @@ class SVDOnlineEDMD(_BaseOnlineEDMD[PsiXDict, PsiYDict]):
         self.U_, self.singular_values_, vt = trunc_svd(
             PsiX.T, criterion=self.criterion, threshold=self.threshold, overwrite_a=False
         )
-        s_inv = truncated_pinv_values(self.singular_values_, pinv_tol=0.0)
+        s_inv = regularized_pinv_values(self.singular_values_, method="none")
         self.K_ = (self.U_ * s_inv) @ (vt @ Psiy)
         self.n_samples_seen_ = PsiX.shape[0]
 
@@ -413,7 +413,7 @@ class SVDOnlineEDMD(_BaseOnlineEDMD[PsiXDict, PsiYDict]):
 
         # Last row of V_s, i.e. the components of the new column.
         v_new = vt_s[:, -1]
-        s_inv = truncated_pinv_values(self.singular_values_, pinv_tol=0.0)
+        s_inv = regularized_pinv_values(self.singular_values_, method="none")
         gain = self.U_ @ (v_new * s_inv)
         self.K_ += np.outer(gain, psi_y - psi_x @ self.K_)
         self.n_samples_seen_ += 1

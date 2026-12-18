@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from ddsm.utils.svd import trunc_svd, truncated_pinv_values, validate_trunc_svd_params
+from ddsm.utils.svd import trunc_svd, regularized_pinv_values, validate_trunc_svd_params
 
 
 def matrix_with_singular_values(sigma: list[float], n_cols: int = 8) -> np.ndarray:
@@ -130,34 +130,34 @@ def test_numerical_rank_criterion_rejects_zero_matrix() -> None:
         trunc_svd(np.zeros((3, 4)), criterion="numerical_rank")
 
 
-def test_truncated_pinv_values_ignores_rounding_noise_by_default() -> None:
+def test_regularized_pinv_values_ignores_rounding_noise_by_default() -> None:
     rng = np.random.default_rng(0)
     matrix = rng.normal(size=(30, 5)) @ rng.normal(size=(5, 20))
     u, s, vt = np.linalg.svd(matrix, full_matrices=False)
 
-    inv = truncated_pinv_values(s, pinv_tol=None, matrix_size=max(matrix.shape))
+    inv = regularized_pinv_values(s, matrix_size=max(matrix.shape))
 
     assert np.count_nonzero(inv) == 5
     assert np.allclose((vt.T * inv) @ u.T, np.linalg.pinv(matrix))
 
 
-def test_truncated_pinv_values_uses_matrix_size_for_default_threshold() -> None:
+def test_regularized_pinv_values_uses_matrix_size_for_default_threshold() -> None:
     s = np.array([1.0, 1.0e-14])
 
-    assert np.count_nonzero(truncated_pinv_values(s, None)) == 2
-    assert np.count_nonzero(truncated_pinv_values(s, None, matrix_size=1000)) == 1
+    assert np.count_nonzero(regularized_pinv_values(s)) == 2
+    assert np.count_nonzero(regularized_pinv_values(s, matrix_size=1000)) == 1
 
 
-def test_truncated_pinv_values_respects_explicit_threshold() -> None:
+def test_regularized_pinv_values_respects_explicit_threshold() -> None:
     s = np.array([2.0, 1.0e-20, 0.0])
 
-    assert np.allclose(truncated_pinv_values(s, 0.0)[:2], [0.5, 1.0e20])
-    assert np.allclose(truncated_pinv_values(s, 1.0e-3), [0.5, 0.0, 0.0])
+    assert np.allclose(regularized_pinv_values(s, method="none")[:2], [0.5, 1.0e20])
+    assert np.allclose(regularized_pinv_values(s, method="absolute", parameter=1.0e-3), [0.5, 0.0, 0.0])
 
 
 @pytest.mark.parametrize("values", [[], [0.0, 0.0]])
-def test_truncated_pinv_values_handles_no_nonzero_values(values: list[float]) -> None:
-    assert np.array_equal(truncated_pinv_values(np.array(values), None), np.zeros(len(values)))
+def test_regularized_pinv_values_handles_no_nonzero_values(values: list[float]) -> None:
+    assert np.array_equal(regularized_pinv_values(np.array(values)), np.zeros(len(values)))
 
 
 @pytest.mark.parametrize("threshold, rank", [(0., 2), (0.599, 2), (0.6, 1), (1., 1)])
@@ -196,14 +196,14 @@ def test_invalid_criterion_is_rejected_before_svd(monkeypatch):
 
 @pytest.mark.parametrize("tol", [-1., np.nan, np.inf])
 def test_invalid_pinv_tol(tol):
-    with pytest.raises(ValueError, match="pinv_tol"):
-        truncated_pinv_values(np.array([1.]), tol)
+    with pytest.raises(ValueError, match="parameter"):
+        regularized_pinv_values(np.array([1.]), method="absolute", parameter=tol)
 
 
 @pytest.mark.parametrize("size", [0, -1, 1.5, True, np.bool_(True)])
 def test_invalid_matrix_size(size):
     with pytest.raises(ValueError, match="matrix_size"):
-        truncated_pinv_values(np.array([1.]), None, matrix_size=size)
+        regularized_pinv_values(np.array([1.]), matrix_size=size)
 
 
 @pytest.mark.parametrize("scale, rank", [(1., 2), (2., 3)])
@@ -246,3 +246,31 @@ def test_validate_trunc_svd_params_without_matrix():
 def test_absolute_frobenius_keeps_smallest_rank_within_delta(delta, rank):
     _, s, _ = trunc_svd(np.diag([3., 2., 1.]), criterion="frobenius_absolute", threshold=delta)
     assert len(s) == rank
+
+
+@pytest.mark.parametrize("method, parameter, expected", [
+    ("none", None, [0.5, 2.0, 0.0]),
+    ("absolute", 0.25, [0.5, 2.0, 0.0]),
+    ("relative", 0.25, [0.5, 0.0, 0.0]),
+    ("ridge", 0.5, [0.4, 0.4, 0.0]),
+    ("ridge", 0.0, [0.5, 2.0, 0.0]),
+])
+def test_regularized_pinv_methods(method, parameter, expected):
+    for s, target in [(np.array([2., 0.5, 0.]), expected), (np.zeros(2), np.zeros(2)), (np.array([]), [])]:
+        result = regularized_pinv_values(s, method=method, parameter=parameter)
+        np.testing.assert_allclose(result, target)
+
+
+@pytest.mark.parametrize("method, parameter", [
+    ("unknown", None), ("none", 0.0), ("numerical_rank", 0.1),
+    ("absolute", None), ("relative", None), ("ridge", None), ("ridge", -0.1),
+])
+def test_regularized_pinv_rejects_invalid_method_or_parameter(method, parameter):
+    with pytest.raises(ValueError):
+        regularized_pinv_values(np.ones(2), method=method, parameter=parameter)
+
+
+@pytest.mark.parametrize("scale", [1e-200, 1e200])
+def test_ridge_avoids_squaring_extreme_values(scale):
+    result = regularized_pinv_values(np.array([scale]), method="ridge", parameter=1.)
+    np.testing.assert_allclose(result, [0.5 / scale], atol=0)
